@@ -8,6 +8,35 @@ import { Add, Delete, Edit } from "@mui/icons-material";
 import * as XLSX from "xlsx";
 import { downloadInventoryTemplate } from "../utils/excelTemplates";
 
+function formatImportOrderSignedDate(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  if (typeof value === "number") {
+    const date = XLSX.SSF.parse_date_code(value);
+    if (!date) return String(value);
+    return `${date.y}-${String(date.m).padStart(2, "0")}-${String(date.d).padStart(2, "0")}`;
+  }
+  if (typeof value === "string") {
+    const text = value.trim();
+    const localizedDate = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (localizedDate) {
+      return `${localizedDate[3]}-${localizedDate[2].padStart(2, "0")}-${localizedDate[1].padStart(2, "0")}`;
+    }
+    return text;
+  }
+  return String(value);
+}
+
+function displayDate(value?: string | null) {
+  if (!value) return "-";
+  const date = value.slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(date)
+    ? date.split("-").reverse().join("/")
+    : date;
+}
+
 export default function Inventory() {
   const [products, setProducts] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
@@ -30,6 +59,7 @@ export default function Inventory() {
   const [serialInput, setSerialInput] = useState("");
   const [serialNumbers, setSerialNumbers] = useState<string[]>([]);
   const [importOrder, setImportOrder] = useState("");
+  const [importOrderSignedDate, setImportOrderSignedDate] = useState("");
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -68,6 +98,11 @@ export default function Inventory() {
       field: "importOrder",
       headerName: "Lệnh nhập kho",
       flex: 1,
+    },
+    {
+      field: "importOrderSignedDate",
+      headerName: "Ngày ký lệnh nhập",
+      width: 170,
     },
     {
       field: "warehouse",
@@ -223,6 +258,7 @@ export default function Inventory() {
         serialNumber: normalizedSerials[0],
         serialNumbers: normalizedSerials,
         importOrder,
+        importOrderSignedDate: importOrderSignedDate || null,
       });
 
       toast.success("Nhập kho thành công");
@@ -232,6 +268,7 @@ export default function Inventory() {
       setSerialInput("");
       setSerialNumbers([]);
       setImportOrder("");
+      setImportOrderSignedDate("");
 
       setOpen(false); // đóng modal
 
@@ -249,6 +286,7 @@ export default function Inventory() {
     setSerialInput("");
     setSerialNumbers([]);
     setImportOrder("");
+    setImportOrderSignedDate("");
     setOpen(true);
   }
 
@@ -260,6 +298,7 @@ export default function Inventory() {
     setSerialInput(item.serialNumber || "");
     setSerialNumbers(item.serialNumber ? [item.serialNumber] : []);
     setImportOrder(item.importOrder || "");
+    setImportOrderSignedDate(item.importOrderSignedDate?.slice(0, 10) || "");
     setOpen(true);
   }
   async function save() {
@@ -281,6 +320,7 @@ export default function Inventory() {
           warehouseId: Number(warehouseId),
           serialNumber: normalizedSerials[0],
           importOrder,
+          importOrderSignedDate: importOrderSignedDate || null,
         });
         toast.success("Cập nhật thành công");
       } else {
@@ -295,6 +335,7 @@ export default function Inventory() {
       setSerialInput("");
       setSerialNumbers([]);
       setImportOrder("");
+      setImportOrderSignedDate("");
       setOpen(false);
       refreshItems();
     } catch (err: any) {
@@ -343,6 +384,7 @@ export default function Inventory() {
         productName: r["Loại khí tài"],
         serialNumber: r["Số hiệu"],
         importOrder: r["Lệnh nhập kho"],
+        importOrderSignedDate: formatImportOrderSignedDate(r["Ngày ký lệnh nhập"]),
         accessory: r["Phụ tùng"],
         equipment: r["Trang cụ"],
         militaryEquipment: r["Quân cụ"],
@@ -390,6 +432,7 @@ export default function Inventory() {
     product: i.product?.name,
     serialNumber: i.serialNumber,
     importOrder: i.importOrder || "-",
+    importOrderSignedDate: displayDate(i.importOrderSignedDate),
     accessory: i.accessory || "-",
     equipment: i.equipment || "-",
     militaryEquipment: i.militaryEquipment || "-",
@@ -680,6 +723,16 @@ export default function Inventory() {
                   className="w-full border rounded p-2 mt-1"
                   value={importOrder}
                   onChange={(e) => setImportOrder(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label>Ngày ký lệnh nhập</label>
+                <input
+                  type="date"
+                  className="mt-1 w-full rounded border p-2"
+                  value={importOrderSignedDate}
+                  onChange={(e) => setImportOrderSignedDate(e.target.value)}
                 />
               </div>
 

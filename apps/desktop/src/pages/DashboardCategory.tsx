@@ -2,6 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Eye, Package } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import {
+  Paper,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TablePagination,
+  TableRow,
+} from "@mui/material";
 import api from "../api/api";
 import type {
   AmmunitionItem,
@@ -64,6 +74,7 @@ export default function DashboardCategory() {
     [],
   );
   const [selectedUnitId, setSelectedUnitId] = useState("");
+  const [productPage, setProductPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
@@ -135,6 +146,11 @@ export default function DashboardCategory() {
   const filteredAmmunition = ammunitionCategory
     ? selectedUnit?.ammunition ?? []
     : [];
+  const productsPerPage = 5;
+  const paginatedProducts = filteredProducts.slice(
+    productPage * productsPerPage,
+    (productPage + 1) * productsPerPage,
+  );
   const total = ammunitionCategory
     ? filteredAmmunition.reduce(
         (sum, item) => sum + (Number(item.quantity) || 0),
@@ -144,6 +160,10 @@ export default function DashboardCategory() {
         (sum, product) => sum + product.details.length,
         0,
       );
+
+  useEffect(() => {
+    setProductPage(0);
+  }, [activeUnitId, category]);
 
   if (!category) {
     return (
@@ -206,75 +226,113 @@ export default function DashboardCategory() {
               </div>
 
               {filteredAmmunition.length > 0 ? (
-                <ul className="mt-2 divide-y divide-slate-100">
-                  {filteredAmmunition.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex items-center justify-between gap-4 py-4"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-slate-800">
-                          {item.product?.name || "Loại đạn"}
-                        </p>
-                        <p className="mt-0.5 text-sm text-slate-500">
-                          Lô {item.batch || "—"}
-                          {item.productionYear
-                            ? ` · Năm ${item.productionYear}`
-                            : ""}
-                        </p>
-                      </div>
-                      <span className="shrink-0 rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-bold text-slate-700">
-                        {item.quantity} {item.unit || "viên"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                <TableContainer component={Paper} variant="outlined" sx={{ mt: 2, borderRadius: 2 }}>
+                  <Table size="small" aria-label="Thống kê đạn dược theo danh mục">
+                    <TableHead>
+                      <TableRow sx={{ bgcolor: "grey.50" }}>
+                        <TableCell sx={{ fontWeight: 700 }}>Loại đạn</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>Lô / năm sản xuất</TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 700 }}>
+                          Số lượng
+                        </TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {filteredAmmunition.map((item) => (
+                        <TableRow key={item.id} hover>
+                          <TableCell sx={{ fontWeight: 600 }}>
+                            {item.product?.name || "Loại đạn"}
+                          </TableCell>
+                          <TableCell>
+                            Lô {item.batch || "—"}
+                            {item.productionYear
+                              ? ` · Năm ${item.productionYear}`
+                              : ""}
+                          </TableCell>
+                          <TableCell align="right" sx={{ fontWeight: 700 }}>
+                            {item.quantity} {item.unit || "viên"}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
               ) : filteredProducts.length > 0 ? (
-                <ul className="mt-2 divide-y divide-slate-100">
-                  {filteredProducts.map((product, index) => (
-                    <li
-                      key={`${product.category?.name}-${product.name}-${index}`}
-                      className="flex items-center justify-between gap-4 py-4"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        {product.image ? (
-                          <img
-                            src={product.image}
-                            alt=""
-                            className="h-12 w-14 shrink-0 rounded-lg border border-slate-200 object-cover"
-                          />
-                        ) : (
-                          <span className="flex h-12 w-14 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
-                            <Package size={20} />
-                          </span>
-                        )}
-                        <div className="min-w-0">
-                          <p className="truncate font-semibold text-slate-800">
-                            {product.name}
-                          </p>
-                          <p className="mt-0.5 text-sm text-slate-500">
+                <TableContainer component={Paper} variant="outlined" sx={{ mt: 2, borderRadius: 2 }}>
+                  <Table size="small" aria-label="Thống kê khí tài theo danh mục">
+                    <TableHead>
+                      <TableRow sx={{ bgcolor: "grey.50" }}>
+                        <TableCell sx={{ fontWeight: 700 }}>STT</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>Loại khí tài</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>Danh mục</TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 700 }}>
+                          Số lượng
+                        </TableCell>
+                        <TableCell align="center" sx={{ fontWeight: 700 }}>
+                          Thao tác
+                        </TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {paginatedProducts.map((product, index) => (
+                        <TableRow key={product.id} hover>
+                          <TableCell>
+                            {productPage * productsPerPage + index + 1}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex min-w-0 items-center gap-3">
+                              {product.image ? (
+                                <img
+                                  src={product.image}
+                                  alt=""
+                                  className="h-10 w-12 shrink-0 rounded-lg border border-slate-200 object-cover"
+                                />
+                              ) : (
+                                <span className="flex h-10 w-12 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
+                                  <Package size={20} />
+                                </span>
+                              )}
+                              <span className="font-semibold text-slate-800">
+                                {product.name}
+                              </span>
+                            </div>
+                          </TableCell>
+                          <TableCell>
                             {product.category?.name || category}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="shrink-0 rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-bold text-slate-700">
-                        {product.details.length}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          navigate(`/products/${product.id}`, {
-                            state: { product },
-                          })
-                        }
-                        className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-                      >
-                        <Eye size={16} />
-                        Xem chi tiết
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                          </TableCell>
+                          <TableCell align="right" sx={{ fontWeight: 700 }}>
+                            {product.details.length}
+                          </TableCell>
+                          <TableCell align="center">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate(`/products/${product.id}`, {
+                                  state: { product },
+                                })
+                              }
+                              className="inline-flex items-center gap-2 rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                            >
+                              <Eye size={16} />
+                              Xem chi tiết
+                            </button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                  <TablePagination
+                    component="div"
+                    count={filteredProducts.length}
+                    page={productPage}
+                    onPageChange={(_, page) => setProductPage(page)}
+                    rowsPerPage={productsPerPage}
+                    rowsPerPageOptions={[productsPerPage]}
+                    labelDisplayedRows={({ from, to, count }) =>
+                      `${from}–${to} / ${count}`
+                    }
+                  />
+                </TableContainer>
               ) : (
                 <div className="py-14 text-center">
                   <Package className="mx-auto text-slate-300" size={32} />

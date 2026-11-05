@@ -7,8 +7,8 @@ import {
   Tags,
   ClipboardList,
   Users,
-  Activity,
   Menu,
+  ChevronDown,
   ChevronLeft,
   ClockAlert,
   ListCheck,
@@ -19,7 +19,7 @@ import {
   LogOut,
 } from "lucide-react";
 import { Badge, IconButton, Menu as MuiMenu, MenuItem } from "@mui/material";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import api from "../api/api";
 import TransferReceipt from "./TransferReceipt";
 import ThemeToggle from "./ThemeToggle";
@@ -33,6 +33,9 @@ type ConnectionState =
 
 export default function Layout() {
   const [collapsed, setCollapsed] = useState(false);
+  const [weaponMenuOpen, setWeaponMenuOpen] = useState(false);
+  const [inventoryMenuOpen, setInventoryMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [connectionState, setConnectionState] =
     useState<ConnectionState>("checking");
@@ -44,6 +47,7 @@ export default function Layout() {
   const [userAnchor, setUserAnchor] = useState<null | HTMLElement>(null);
   const [receiptTransfer, setReceiptTransfer] = useState<any | null>(null);
   const viewedNotificationIds = useRef(new Set<string>());
+  const location = useLocation();
   const navigate = useNavigate();
   const user = JSON.parse(localStorage.getItem("user") || "null");
   const canManageChildren = ["SYSADMIN", "ADMIN", "STAFF"].includes(user?.role);
@@ -217,6 +221,40 @@ export default function Layout() {
   const navIconSize = collapsed ? 24 : 20;
   const displayName = user?.fullName || user?.username || "Người dùng";
   const initials = displayName.charAt(0).toUpperCase();
+  const weaponSectionPaths = [
+    "/products",
+    "/inventory",
+    "/exports",
+    "/warehouses",
+    "/broken-watching",
+    "/owners",
+    "/categories",
+    "/registrations",
+    "/child-accounts",
+  ];
+  const weaponSectionActive = weaponSectionPaths.some(
+    (path) =>
+      location.pathname === path || location.pathname.startsWith(`${path}/`),
+  );
+
+  useEffect(() => {
+    if (weaponSectionActive) setWeaponMenuOpen(true);
+    if (location.pathname.startsWith("/inventory")) {
+      setInventoryMenuOpen(true);
+    }
+    if (location.pathname.startsWith("/exports")) {
+      setExportMenuOpen(true);
+    }
+  }, [location.pathname, weaponSectionActive]);
+
+  const toggleWeaponMenu = () => {
+    if (collapsed) {
+      setCollapsed(false);
+      setWeaponMenuOpen(true);
+      return;
+    }
+    setWeaponMenuOpen((open) => !open);
+  };
 
   return (
     <div className="flex h-screen">
@@ -314,73 +352,127 @@ export default function Layout() {
             {!collapsed && <span>Tra cứu khí tài</span>}
           </NavLink>
 
-          <NavLink to="/products" className={menuClass}>
+          <button
+            type="button"
+            onClick={toggleWeaponMenu}
+            aria-expanded={!collapsed && weaponMenuOpen}
+            aria-controls={!collapsed ? "weapon-navigation" : undefined}
+            aria-label="Thống kê vũ khí"
+            title={collapsed ? "Thống kê vũ khí" : undefined}
+            className={`${menuClass({ isActive: false })} w-full cursor-pointer border-0 bg-transparent text-left`}
+          >
             <Shield size={navIconSize} />
-            {!collapsed && <span>Thống kê vũ khí</span>}
-          </NavLink>
-
-          <div className="space-y-1">
-            <NavLink to="/inventory" end className={menuClass}>
-              <Warehouse size={navIconSize} />
-              {!collapsed && <span>Nhập kho</span>}
-            </NavLink>
             {!collapsed && (
-              <div className="theme-chrome-divider ml-8 space-y-1 border-l pl-2">
-                <NavLink to="/inventory" end className={menuClass}>
-                  <span>Khí tài, vũ khí</span>
-                </NavLink>
-                <NavLink to="/inventory/ammunition" className={menuClass}>
-                  <span>Đạn dược</span>
-                </NavLink>
-              </div>
+              <>
+                <span>Thống kê</span>
+                <ChevronDown
+                  size={16}
+                  className={`ml-auto transition-transform ${weaponMenuOpen ? "rotate-180" : ""}`}
+                />
+              </>
             )}
-          </div>
-          <div className="space-y-1">
-            <NavLink to="/exports" end className={menuClass}>
-              <Send size={navIconSize} />
-              {!collapsed && <span>Xuất kho</span>}
-            </NavLink>
-            {!collapsed && (
-              <div className="theme-chrome-divider ml-8 space-y-1 border-l pl-2">
-                <NavLink to="/exports" end className={menuClass}>
-                  <span>Khí tài, vũ khí</span>
-                </NavLink>
-                <NavLink to="/exports/ammunition" className={menuClass}>
-                  <span>Đạn dược</span>
-                </NavLink>
-              </div>
-            )}
-          </div>
+          </button>
 
-          <NavLink to="/warehouses" className={menuClass}>
-            <ListCheck size={navIconSize} />
-            {!collapsed && <span>Danh sách kho</span>}
-          </NavLink>
-          <NavLink to="/broken-watching" className={menuClass}>
-            <ClockAlert size={navIconSize} />
-            {!collapsed && <span>Theo dõi hư hỏng - sửa chữa</span>}
-          </NavLink>
-          <NavLink to="/owners" className={menuClass}>
-            <Users size={navIconSize} />
-            {!collapsed && <span>Danh sách Quân nhân</span>}
-          </NavLink>
-          <NavLink to="/categories" className={menuClass}>
-            <Tags size={navIconSize} />
-            {!collapsed && <span>Thêm Danh mục</span>}
-          </NavLink>
-          <NavLink to="/registrations" className={menuClass}>
-            <ClipboardList size={navIconSize} />
-            {!collapsed && <span>Biên chế cá nhân</span>}
-          </NavLink>
-          <NavLink to="/logs" className={menuClass}>
-            <Activity size={navIconSize} />
-            {!collapsed && <span>Nhật ký hệ thống</span>}
-          </NavLink>
-          {canManageChildren && (
-            <NavLink to="/child-accounts" className={menuClass}>
-              <UserPlus size={navIconSize} />
-              {!collapsed && <span>Tài khoản cấp dưới</span>}
-            </NavLink>
+          {!collapsed && weaponMenuOpen && (
+            <div
+              id="weapon-navigation"
+              className="theme-chrome-divider ml-2 space-y-1 border-l pl-1"
+            >
+              <NavLink to="/products" className={menuClass}>
+                <ListCheck size={navIconSize} />
+                <span>Danh sách vũ khí</span>
+              </NavLink>
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setInventoryMenuOpen((open) => !open)}
+                  aria-expanded={inventoryMenuOpen}
+                  aria-controls={
+                    inventoryMenuOpen ? "inventory-navigation" : undefined
+                  }
+                  className={`${menuClass({ isActive: false })} w-full cursor-pointer border-0 bg-transparent text-left`}
+                >
+                  <Warehouse size={navIconSize} />
+                  <span>Nhập kho</span>
+                  <ChevronDown
+                    size={16}
+                    className={`ml-auto transition-transform ${inventoryMenuOpen ? "rotate-180" : ""}`}
+                  />
+                </button>
+                {inventoryMenuOpen && (
+                  <div
+                    id="inventory-navigation"
+                    className="theme-chrome-divider ml-8 space-y-1 border-l pl-2"
+                  >
+                    <NavLink to="/inventory" end className={menuClass}>
+                      <span>Khí tài, vũ khí</span>
+                    </NavLink>
+                    <NavLink to="/inventory/ammunition" className={menuClass}>
+                      <span>Đạn dược</span>
+                    </NavLink>
+                  </div>
+                )}
+              </div>
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setExportMenuOpen((open) => !open)}
+                  aria-expanded={exportMenuOpen}
+                  aria-controls={
+                    exportMenuOpen ? "exports-navigation" : undefined
+                  }
+                  className={`${menuClass({ isActive: false })} w-full cursor-pointer border-0 bg-transparent text-left`}
+                >
+                  <Send size={navIconSize} />
+                  <span>Xuất kho</span>
+                  <ChevronDown
+                    size={16}
+                    className={`ml-auto transition-transform ${exportMenuOpen ? "rotate-180" : ""}`}
+                  />
+                </button>
+                {exportMenuOpen && (
+                  <div
+                    id="exports-navigation"
+                    className="theme-chrome-divider ml-8 space-y-1 border-l pl-2"
+                  >
+                    <NavLink to="/exports" end className={menuClass}>
+                      <span>Khí tài, vũ khí</span>
+                    </NavLink>
+                    <NavLink to="/exports/ammunition" className={menuClass}>
+                      <span>Đạn dược</span>
+                    </NavLink>
+                  </div>
+                )}
+              </div>
+              <NavLink to="/registrations" className={menuClass}>
+                <ClipboardList size={navIconSize} />
+                <span>Biên chế cá nhân</span>
+              </NavLink>
+               <NavLink to="/broken-watching" className={menuClass}>
+                <ClockAlert size={navIconSize} />
+                <span>Theo dõi hư hỏng - sửa chữa</span>
+              </NavLink>
+              <NavLink to="/warehouses" className={menuClass}>
+                <ListCheck size={navIconSize} />
+                <span>Danh sách kho</span>
+              </NavLink>
+    
+              <NavLink to="/owners" className={menuClass}>
+                <Users size={navIconSize} />
+                <span>Danh sách Quân nhân</span>
+              </NavLink>
+              <NavLink to="/categories" className={menuClass}>
+                <Tags size={navIconSize} />
+                <span>Thêm Danh mục</span>
+              </NavLink>
+
+              {canManageChildren && (
+                <NavLink to="/child-accounts" className={menuClass}>
+                  <UserPlus size={navIconSize} />
+                  <span>Tài khoản cấp dưới</span>
+                </NavLink>
+              )}
+            </div>
           )}
           {/* <NavLink to="/about" className={menuClass}>
             <Info size={20} />

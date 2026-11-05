@@ -33,16 +33,18 @@ export default function TransferReceipt({ transfer, onClose }: TransferReceiptPr
   const createdAt = transfer.createdAt
     ? new Date(transfer.createdAt).toLocaleString("vi-VN")
     : "-";
-  const status = transfer.status === "PENDING" ? "CHỜ PHÊ DUYỆT" : transfer.status;
-  const quantity = Number(transfer.quantity || 1);
-  const productName = transfer.product?.name || "-";
-  const unit = transfer.ammunition?.unit || transfer.product?.unit || "-";
-  const classification =
-    transfer.product?.category?.name ||
-    transfer.product?.classification ||
-    transfer.category?.name ||
-    transfer.classification ||
-    "-";
+  const status = transfer.status === "PENDING"
+    ? "CHỜ PHÊ DUYỆT"
+    : transfer.status === "PARTIAL"
+      ? "HOÀN TẤT MỘT PHẦN"
+      : transfer.status;
+  const items = Array.isArray(transfer.items) ? transfer.items : [transfer];
+  const receiptNumber = transfer.batchId
+    ? `PX-${transfer.batchId}`
+    : `PX-${transfer.id ?? "-"}`;
+  const fromWarehouses = [...new Set(
+    items.map((item: any) => item.fromWarehouseName).filter(Boolean),
+  )];
   const fromUnit = transfer.fromUsername || transfer.fromTenantName || "-";
   const toUnit = transfer.toUsername || transfer.toTenantName || "-";
 
@@ -52,7 +54,7 @@ export default function TransferReceipt({ transfer, onClose }: TransferReceiptPr
       onClick={onClose}
     >
       <div
-        className="relative max-h-[88vh] w-full max-w-[180mm] overflow-hidden rounded-lg bg-white px-5 py-5 text-slate-900 shadow-2xl print:shadow-none"
+        className="relative max-h-[88vh] w-full max-w-[180mm] overflow-y-auto rounded-lg bg-white px-5 py-5 text-slate-900 shadow-2xl print:max-h-none print:overflow-visible print:shadow-none"
         onClick={(event) => event.stopPropagation()}
       >
         <button
@@ -68,7 +70,7 @@ export default function TransferReceipt({ transfer, onClose }: TransferReceiptPr
           <p className="mt-1 text-[9px]">Độc lập - Tự do - Hạnh phúc</p>
           <div className="mx-auto mt-2 h-px w-20 bg-slate-800" />
           <h1 className="mt-4 text-xl font-bold uppercase">Phiếu xuất kho</h1>
-          <p className="mt-1 text-[10px]">Số phiếu: PX-{transfer.id ?? "-"}</p>
+          <p className="mt-1 text-[10px]">Số phiếu: {receiptNumber}</p>
           <p className="mt-1 text-[10px]">Ngày lập: {createdAt}</p>
         </div>
 
@@ -80,30 +82,46 @@ export default function TransferReceipt({ transfer, onClose }: TransferReceiptPr
         <table className="mt-4 w-full border-collapse border border-slate-800 text-[9px]">
           <thead>
             <tr>
-              <th className="border border-slate-800 px-1 py-2 text-left">Tên trang bị</th>
+              <th className="border border-slate-800 px-1 py-2 text-center">STT</th>
+              <th className="border border-slate-800 px-1 py-2 text-left">Tên sản phẩm</th>
+              <th className="border border-slate-800 px-1 py-2 text-left">Số hiệu / Lô</th>
               <th className="border border-slate-800 px-1 py-2 text-left">ĐVT</th>
               <th className="border border-slate-800 px-1 py-2 text-left">Phân cấp</th>
-              <th className="border border-slate-800 px-1 py-2 text-left">Từ đơn vị</th>
-              <th className="border border-slate-800 px-1 py-2 text-left">Đến đơn vị</th>
-              <th className="border border-slate-800 px-1 py-2 text-center">SL</th>
+              <th className="border border-slate-800 px-1 py-2 text-center">Số lượng</th>
               <th className="border border-slate-800 px-1 py-2 text-left">Bằng chữ</th>
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td className="border border-slate-800 px-1 py-3 align-top">{productName}</td>
-              <td className="border border-slate-800 px-1 py-3 align-top">{unit}</td>
-              <td className="border border-slate-800 px-1 py-3 align-top">{classification}</td>
-              <td className="border border-slate-800 px-1 py-3 align-top">{fromUnit}</td>
-              <td className="border border-slate-800 px-1 py-3 align-top">{toUnit}</td>
-              <td className="border border-slate-800 px-1 py-3 text-center align-top">{quantity}</td>
-              <td className="border border-slate-800 px-1 py-3 align-top">{toVietnameseNumberText(quantity)}</td>
-            </tr>
+            {items.map((item: any, index: number) => {
+              const quantity = Number(item.quantity || 1);
+              const unit = item.ammunition?.unit || item.product?.unit || "-";
+              const productName = item.product?.name || "-";
+              const identifier = item.productDetail?.serialNumber
+                ? `Số hiệu ${item.productDetail.serialNumber}`
+                : item.ammunition?.batch
+                  ? `Lô ${item.ammunition.batch}`
+                  : "-";
+              const classification =
+                item.product?.category?.name || item.product?.classification || "-";
+              return (
+                <tr key={item.id}>
+                  <td className="border border-slate-800 px-1 py-3 text-center align-top">{index + 1}</td>
+                  <td className="border border-slate-800 px-1 py-3 align-top">{productName}</td>
+                  <td className="border border-slate-800 px-1 py-3 align-top">{identifier}</td>
+                  <td className="border border-slate-800 px-1 py-3 align-top">{unit}</td>
+                  <td className="border border-slate-800 px-1 py-3 align-top">{classification}</td>
+                  <td className="border border-slate-800 px-1 py-3 text-center align-top">{quantity}</td>
+                  <td className="border border-slate-800 px-1 py-3 align-top">{toVietnameseNumberText(quantity)}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
 
         <div className="mt-4 space-y-1 text-[10px]">
-          <p><strong>Kho xuất:</strong> {transfer.fromWarehouseName || "-"}</p>
+          <p><strong>Từ đơn vị:</strong> {fromUnit}</p>
+          <p><strong>Đến đơn vị:</strong> {toUnit}</p>
+          <p><strong>Kho xuất:</strong> {fromWarehouses.join(", ") || transfer.fromWarehouseName || "-"}</p>
           <p><strong>Kho nhập:</strong> {transfer.toWarehouseName || "-"}</p>
           <p><strong>Phê duyệt:</strong> {transfer.approvalUsername || "-"}</p>
         </div>

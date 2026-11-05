@@ -20,7 +20,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { LogService } from '../log/log.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
-import { CreateTransferDto } from './dto/create-transfer.dto';
+import { CreateTransferBatchDto, CreateTransferDto } from './dto/create-transfer.dto';
 
 @ApiBearerAuth()
 @ApiTags('Inventory')
@@ -83,6 +83,17 @@ export class InventoryController {
       toWarehouseId: dto.toWarehouseId,
     });
     return transfer;
+  }
+
+  @Post('transfer/batch')
+  async createTransferBatch(@Req() req: any, @Body() dto: CreateTransferBatchDto) {
+    const result = await this.service.createTransferBatch(req.user, dto);
+    await this.logService.create(req.user, 'Tạo phiếu xuất kho', {
+      batchId: result.batchId,
+      itemCount: result.created.length,
+      failedCount: result.failures.length,
+    });
+    return result;
   }
 
   @Patch('transfer/:id/respond')

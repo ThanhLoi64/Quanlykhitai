@@ -67,15 +67,17 @@ export async function downloadInventoryTemplate({
     { header: "Loại khí tài", key: "productName", width: 28 },
     { header: "Số hiệu", key: "serialNumber", width: 24 },
     { header: "Lệnh nhập kho", key: "importOrder", width: 24 },
+    { header: "Ngày ký lệnh nhập", key: "importOrderSignedDate", width: 22 },
     { header: "Đầu mối", key: "warehouseName", width: 28 },
     { header: "Trạng thái", key: "status", width: 18 },
   ];
   styleHeader(worksheet.getRow(1));
   worksheet.views = [{ state: "frozen", ySplit: 1 }];
+  worksheet.getColumn("D").numFmt = "dd/mm/yyyy";
 
   addListValidation(worksheet, "A2:A501", lists, "A", productNames);
-  addListValidation(worksheet, "D2:D501", lists, "B", warehouseNames);
-  addListValidation(worksheet, "E2:E501", lists, "C", [
+  addListValidation(worksheet, "E2:E501", lists, "B", warehouseNames);
+  addListValidation(worksheet, "F2:F501", lists, "C", [
     "IN_STOCK",
     "REPAIR",
     "AVAILABLE",

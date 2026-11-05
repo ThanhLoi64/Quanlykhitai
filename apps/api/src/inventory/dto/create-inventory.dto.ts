@@ -57,6 +57,12 @@ export class CreateInventoryDto {
   importOrder?: string;
 
   @ApiPropertyOptional({
+    example: '2026-11-02',
+    description: 'Ngày ký lệnh nhập kho',
+  })
+  importOrderSignedDate?: string | null;
+
+  @ApiPropertyOptional({
     example: 'IN_STOCK',
     description: 'Trạng thái hiện tại của khí tài',
   })

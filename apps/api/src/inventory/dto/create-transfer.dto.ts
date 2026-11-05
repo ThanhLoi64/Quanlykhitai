@@ -16,6 +16,24 @@ export class CreateTransferDto {
   @ApiProperty({ example: 20 })
   toUserId!: number;
 
-  @ApiProperty({ example: 2 })
-  approvalUserId!: number;
+  @ApiPropertyOptional({ example: 2 })
+  approvalUserId?: number;
+}
+
+export class CreateTransferBatchDto {
+  @ApiProperty({ type: [Object] })
+  items!: Array<{
+    productDetailId?: number;
+    ammunitionId?: number;
+    quantity?: number;
+  }>;
+
+  @ApiProperty({ example: 5 })
+  toWarehouseId!: number;
+
+  @ApiProperty({ example: 20 })
+  toUserId!: number;
+
+  @ApiPropertyOptional({ example: 2 })
+  approvalUserId?: number;
 }

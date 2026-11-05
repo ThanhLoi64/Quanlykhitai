@@ -3,8 +3,46 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CreateInventoryDto } from "./dto/create-inventory.dto";
 import { UpdateInventoryDto } from "./dto/update-inventory.dto";
 import { ImportInventoryItemDto } from "./dto/import-inventory.dto";
-import { CreateTransferDto } from './dto/create-transfer.dto';
+import { CreateTransferBatchDto, CreateTransferDto } from './dto/create-transfer.dto';
 import { UserRole } from '@prisma/client';
+import { randomUUID } from 'crypto';
+
+type TenantNode = { id: number; parentId: number | null };
+
+function parseImportOrderSignedDate(value?: string | null) {
+  if (!value) return null;
+  const date = new Date(value);
+  const dateOnly = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const hasValidCalendarDate = !dateOnly || (
+    date.getUTCFullYear() === Number(dateOnly[1]) &&
+    date.getUTCMonth() + 1 === Number(dateOnly[2]) &&
+    date.getUTCDate() === Number(dateOnly[3])
+  );
+  if (Number.isNaN(date.getTime()) || !hasValidCalendarDate) {
+    throw new BadRequestException('Ngày ký lệnh nhập không hợp lệ');
+  }
+  return date;
+}
+
+function getDescendantTenantIds(tenants: TenantNode[], ancestorId: number) {
+  const childrenByParent = new Map<number, number[]>();
+  for (const tenant of tenants) {
+    if (tenant.parentId === null) continue;
+    const children = childrenByParent.get(tenant.parentId) ?? [];
+    children.push(tenant.id);
+    childrenByParent.set(tenant.parentId, children);
+  }
+
+  const descendants = new Set<number>();
+  const pending = [...(childrenByParent.get(ancestorId) ?? [])];
+  while (pending.length > 0) {
+    const tenantId = pending.pop()!;
+    if (descendants.has(tenantId)) continue;
+    descendants.add(tenantId);
+    pending.push(...(childrenByParent.get(tenantId) ?? []));
+  }
+  return descendants;
+}
 
 @Injectable()
 export class InventoryService {
@@ -68,7 +106,9 @@ export class InventoryService {
         ...transfer,
         fromUsername: sourceUser?.username,
         toUsername: users.find((user) => user.id === (transfer as typeof transfer & { toUserId?: number }).toUserId)?.username,
-        approvalUsername: users.find((user) => user.id === (transfer as typeof transfer & { approvalUserId: number }).approvalUserId)?.username,
+        approvalUsername: transfer.approvalTenantId === transfer.fromTenantId
+          ? 'Không cần phê duyệt'
+          : users.find((user) => user.id === (transfer as typeof transfer & { approvalUserId: number }).approvalUserId)?.username,
         fromWarehouseName: transfer.productDetail?.warehouse?.name || transfer.ammunition?.warehouse?.name,
         toWarehouseName: warehouses.find((warehouse) => warehouse.id === transfer.toWarehouseId)?.name,
       }));
@@ -214,14 +254,22 @@ export class InventoryService {
 
     const transfer = await this.prisma.transfer.findFirst({
       where: { id, fromTenantId: tenantId },
-      select: { id: true, status: true },
+      select: { id: true, batchId: true },
     });
     if (!transfer) throw new BadRequestException('Phiếu xuất kho không tồn tại');
-    if (transfer.status === 'ACCEPTED') {
+    const relatedTransfers = await this.prisma.transfer.findMany({
+      where: transfer.batchId
+        ? { fromTenantId: tenantId, batchId: transfer.batchId }
+        : { id: transfer.id, fromTenantId: tenantId },
+      select: { id: true, status: true },
+    });
+    if (relatedTransfers.some((item) => item.status === 'ACCEPTED')) {
       throw new BadRequestException('Không thể xóa phiếu đã phê duyệt');
     }
 
-    return this.prisma.transfer.delete({ where: { id } });
+    return this.prisma.transfer.deleteMany({
+      where: { id: { in: relatedTransfers.map((item) => item.id) }, fromTenantId: tenantId },
+    });
   }
 
   async transferOptions(user: { role: string }) {
@@ -234,7 +282,7 @@ export class InventoryService {
         STAFF: [UserRole.ADMIN],
         USER: [UserRole.STAFF],
       };
-      const [users, warehouses, approvers] = await Promise.all([
+      const [users, warehouses, approvers, tenants] = await Promise.all([
         this.prisma.user.findMany({
           where: { isActive: true, tenantId: { not: sourceTenantId } },
           select: { id: true, tenantId: true, username: true, fullName: true },
@@ -249,7 +297,14 @@ export class InventoryService {
           select: { id: true, tenantId: true, username: true, fullName: true, role: true },
           orderBy: { username: 'asc' },
         }),
+        this.prisma.tenant.findMany({
+          select: { id: true, parentId: true },
+        }),
       ]);
+      const childTenantIds = getDescendantTenantIds(
+        tenants,
+        sourceTenantId,
+      );
 
       return {
         recipients: users.map((user) => ({
@@ -257,6 +312,7 @@ export class InventoryService {
           tenantId: user.tenantId,
           username: user.username,
           fullName: user.fullName,
+          isChildAccount: childTenantIds.has(user.tenantId),
           warehouses: warehouses.filter((warehouse) => warehouse.tenantId === user.tenantId),
         })),
         approvers,
@@ -264,7 +320,51 @@ export class InventoryService {
     });
   }
 
-  async createTransfer(user: { role: string }, dto: CreateTransferDto) {
+  async createTransferBatch(user: { id: number; role: string }, dto: CreateTransferBatchDto) {
+    if (!Array.isArray(dto.items) || dto.items.length === 0) {
+      throw new BadRequestException('Phiếu xuất kho phải có ít nhất một sản phẩm');
+    }
+
+    const batchId = randomUUID();
+    const created: any[] = [];
+    const failures: Array<{ index: number; message: string }> = [];
+    for (const [index, item] of dto.items.entries()) {
+      try {
+        const transfer = await this.createTransfer(
+          user,
+          {
+            ...item,
+            toWarehouseId: dto.toWarehouseId,
+            toUserId: dto.toUserId,
+            approvalUserId: dto.approvalUserId,
+          },
+          batchId,
+        );
+        created.push(transfer);
+      } catch (error) {
+        if (!(error instanceof BadRequestException)) throw error;
+        const response = error.getResponse();
+        const message = typeof response === 'string'
+          ? response
+          : response && typeof response === 'object' && 'message' in response
+            ? response.message
+            : error instanceof Error
+              ? error.message
+              : 'Không thể tạo phiếu xuất kho';
+        failures.push({
+          index,
+          message: Array.isArray(message) ? message.join(', ') : String(message),
+        });
+      }
+    }
+    return { batchId, created, failures };
+  }
+
+  async createTransfer(
+    user: { id: number; role: string },
+    dto: CreateTransferDto,
+    batchId?: string,
+  ) {
     const sourceTenantId = this.prisma.getCurrentTenantId();
     if (!sourceTenantId) throw new BadRequestException('Tenant không hợp lệ');
 
@@ -272,7 +372,6 @@ export class InventoryService {
     const productDetailId = dto.productDetailId ? Number(dto.productDetailId) : undefined;
     const toWarehouseId = Number(dto.toWarehouseId);
     const toUserId = Number(dto.toUserId);
-    const approvalUserId = Number(dto.approvalUserId);
     let sourceAmmunition: any = null;
 
     if (ammunitionId) {
@@ -313,12 +412,40 @@ export class InventoryService {
       STAFF: [UserRole.ADMIN],
       USER: [UserRole.STAFF],
     };
-    const [recipient, approver] = await this.prisma.runWithoutTenant(() => Promise.all([
-      this.prisma.user.findFirst({ where: { id: toUserId, tenantId: destination.tenantId, isActive: true } }),
-      this.prisma.user.findFirst({ where: { id: approvalUserId, role: { in: approverRoles[user.role] || [] }, isActive: true } }),
-    ]));
+    const [recipient, tenants] = await this.prisma.runWithoutTenant(() =>
+      Promise.all([
+        this.prisma.user.findFirst({
+          where: { id: toUserId, tenantId: destination.tenantId, isActive: true },
+          select: { id: true, tenantId: true },
+        }),
+        this.prisma.tenant.findMany({ select: { id: true, parentId: true } }),
+      ]),
+    );
     if (!recipient) throw new BadRequestException('Tài khoản nhận không hợp lệ');
-    if (!approver) throw new BadRequestException('Tài khoản phê duyệt phải thuộc cấp trên trực tiếp');
+    const isChildAccount = getDescendantTenantIds(
+      tenants,
+      sourceTenantId,
+    ).has(recipient.tenantId);
+    let approver: { id: number; tenantId: number } | null = null;
+    if (!isChildAccount) {
+      const approvalUserId = Number(dto.approvalUserId);
+      if (!Number.isInteger(approvalUserId) || approvalUserId <= 0) {
+        throw new BadRequestException('Vui lòng chọn tài khoản cấp trên phê duyệt');
+      }
+      approver = await this.prisma.runWithoutTenant(() =>
+        this.prisma.user.findFirst({
+          where: {
+            id: approvalUserId,
+            role: { in: approverRoles[user.role] || [] },
+            isActive: true,
+          },
+          select: { id: true, tenantId: true },
+        }),
+      );
+      if (!approver) {
+        throw new BadRequestException('Tài khoản phê duyệt phải thuộc cấp trên trực tiếp');
+      }
+    }
 
     const pending = await this.prisma.transfer.findFirst({
       where: {
@@ -331,7 +458,7 @@ export class InventoryService {
     });
     if (pending) throw new BadRequestException('Khí tài này đã có phiếu chuyển đang chờ');
 
-    return this.prisma.transfer.create({
+    const transfer = await this.prisma.transfer.create({
       data: {
         productId: detail?.productId || sourceAmmunition.productId,
         productDetailId: detail?.id,
@@ -341,11 +468,27 @@ export class InventoryService {
         toTenantId: destination.tenantId,
         toUserId: recipient.id,
         toWarehouseId,
-        approvalTenantId: approver.tenantId,
-        approvalUserId: approver.id,
+        approvalTenantId: approver?.tenantId ?? sourceTenantId,
+        approvalUserId: approver?.id ?? user.id,
+        batchId,
         tenantId: sourceTenantId,
       },
     });
+
+    if (!isChildAccount) return transfer;
+
+    try {
+      return await this.respondToTransfer(
+        { id: user.id, tenantId: sourceTenantId },
+        transfer.id,
+        true,
+      );
+    } catch (error) {
+      await this.prisma.transfer.deleteMany({
+        where: { id: transfer.id, fromTenantId: sourceTenantId, status: 'PENDING' },
+      });
+      throw error;
+    }
   }
   async warehouseSummary() {
   const data = await this.prisma.productDetail.groupBy({
@@ -425,6 +568,7 @@ export class InventoryService {
           ownerId: true,
           serialNumber: true,
           importOrder: true,
+          importOrderSignedDate: true,
           accessory: true,
           equipment: true,
           militaryEquipment: true,
@@ -549,6 +693,7 @@ export class InventoryService {
         militaryEquipment: dto.militaryEquipment,
 
         importOrder: dto.importOrder,
+        importOrderSignedDate: parseImportOrderSignedDate(dto.importOrderSignedDate),
 
         product: {
           connect: {
@@ -617,6 +762,7 @@ export class InventoryService {
           equipment: row.equipment,
           militaryEquipment: row.militaryEquipment,
           importOrder: row.importOrder,
+          importOrderSignedDate: parseImportOrderSignedDate(row.importOrderSignedDate),
           status: row.status || "IN_STOCK",
           product: { connect: { id: productId } },
           warehouse: { connect: { id: warehouseId } },
@@ -668,6 +814,9 @@ export class InventoryService {
       equipment: dto.equipment,
       militaryEquipment: dto.militaryEquipment,
       importOrder: dto.importOrder,
+      importOrderSignedDate: dto.importOrderSignedDate === undefined
+        ? undefined
+        : parseImportOrderSignedDate(dto.importOrderSignedDate),
       status: dto.status,
     };
 
