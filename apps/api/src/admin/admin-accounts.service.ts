@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcrypt';
@@ -21,10 +22,73 @@ export class AdminAccountsService {
   listTenants() {
     return this.prisma.runWithoutTenant(() =>
       this.prisma.tenant.findMany({
-        select: { id: true, name: true, parentId: true },
+        select: {
+          id: true,
+          name: true,
+          parentId: true,
+          users: {
+            select: { id: true, username: true, fullName: true, role: true },
+            orderBy: { username: 'asc' },
+          },
+        },
         orderBy: [{ parentId: 'asc' }, { name: 'asc' }],
       }),
     );
+  }
+
+  async updateTenantHierarchy(actor: AdminActor, id: number, parentIdInput: unknown) {
+    if (parentIdInput === undefined) {
+      throw new BadRequestException('Đơn vị cha không hợp lệ');
+    }
+
+    const parentId = parentIdInput === null ? null : this.tenantIdValue(parentIdInput);
+    const updated = await this.prisma.runWithoutTenant(() =>
+      this.prisma.$transaction(
+        async (transaction) => {
+          const tenants = await transaction.tenant.findMany({
+            select: { id: true, name: true, parentId: true },
+          });
+          const tenant = tenants.find((item) => item.id === id);
+          if (!tenant) throw new NotFoundException('Không tìm thấy đơn vị');
+          if (parentId !== null && !tenants.some((item) => item.id === parentId)) {
+            throw new BadRequestException('Đơn vị cha không tồn tại');
+          }
+          if (parentId === id) {
+            throw new BadRequestException('Một đơn vị không thể là cha của chính nó');
+          }
+
+          const childrenByParent = new Map<number, number[]>();
+          for (const item of tenants) {
+            if (item.parentId === null) continue;
+            const children = childrenByParent.get(item.parentId) ?? [];
+            children.push(item.id);
+            childrenByParent.set(item.parentId, children);
+          }
+
+          const descendants = new Set<number>();
+          const pending = [...(childrenByParent.get(id) ?? [])];
+          while (pending.length > 0) {
+            const descendantId = pending.pop()!;
+            if (descendants.has(descendantId)) continue;
+            descendants.add(descendantId);
+            pending.push(...(childrenByParent.get(descendantId) ?? []));
+          }
+          if (parentId !== null && descendants.has(parentId)) {
+            throw new BadRequestException('Không thể chọn đơn vị con làm đơn vị cha');
+          }
+
+          return transaction.tenant.update({
+            where: { id },
+            data: { parentId },
+            select: { id: true, name: true, parentId: true },
+          });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      ),
+    );
+
+    await this.audit(actor, 'Cập nhật phân cấp đơn vị', `${updated.name} → ${parentId ?? 'đơn vị gốc'}`);
+    return updated;
   }
 
   listAccounts(
@@ -169,6 +233,7 @@ export class AdminAccountsService {
             password: hashedPassword,
             role: role as any,
             tenantId: tenant.id,
+            parentUserId: actor.id,
             expiresAt,
             mustChangePassword,
           },
@@ -277,6 +342,134 @@ export class AdminAccountsService {
       await this.prisma.user.update({ where: { id }, data: { sessionVersion: { increment: 1 } } });
       await this.audit(actor, 'Thu hồi phiên đăng nhập', account.username);
       return { success: true };
+    });
+  }
+
+  async clearTenantData(
+    actor: AdminActor,
+    accountId: number,
+    confirmationInput: unknown,
+    passwordInput: unknown,
+  ) {
+    const confirmationText = this.requiredText(confirmationInput, 'Dòng xác nhận', 200);
+    if (typeof passwordInput !== 'string' || !passwordInput || passwordInput.length > 128) {
+      throw new BadRequestException('Mật khẩu không hợp lệ');
+    }
+
+    return this.prisma.runWithoutTenant(async () => {
+      const administrator = await this.prisma.user.findUnique({
+        where: { id: actor.id },
+        select: { password: true, role: true, isActive: true },
+      });
+      if (!administrator || administrator.role !== 'SYSADMIN' || !administrator.isActive) {
+        throw new ForbiddenException('Chỉ SYSADMIN đang hoạt động được xóa dữ liệu đơn vị');
+      }
+      if (!(await bcrypt.compare(passwordInput, administrator.password))) {
+        throw new UnauthorizedException('Mật khẩu không đúng');
+      }
+
+      const { target, deletedRecords } = await this.prisma.$transaction(
+        async (transaction) => {
+          const target = await transaction.user.findUnique({
+            where: { id: accountId },
+            select: {
+              id: true,
+              username: true,
+              tenantId: true,
+              tenant: { select: { name: true } },
+            },
+          });
+          if (!target) throw new NotFoundException('Không tìm thấy tài khoản');
+
+          if (confirmationText.toLocaleLowerCase('vi-VN') !== `xóa ${target.username}`.toLocaleLowerCase('vi-VN')) {
+            throw new BadRequestException(`Vui lòng nhập đúng dòng xác nhận: xóa ${target.username}`);
+          }
+
+          const transfers = await transaction.transfer.deleteMany({
+            where: {
+              OR: [
+                { tenantId: target.tenantId },
+                { fromTenantId: target.tenantId },
+                { toTenantId: target.tenantId },
+                { approvalTenantId: target.tenantId },
+                { productDetail: { is: { tenantId: target.tenantId } } },
+                { ammunition: { is: { tenantId: target.tenantId } } },
+                { product: { is: { tenantId: target.tenantId } } },
+              ],
+            },
+          });
+          const registrations = await transaction.registration.deleteMany({
+            where: {
+              OR: [
+                { tenantId: target.tenantId },
+                { detail: { is: { tenantId: target.tenantId } } },
+                { owner: { is: { tenantId: target.tenantId } } },
+                { product: { is: { tenantId: target.tenantId } } },
+              ],
+            },
+          });
+          const repairs = await transaction.repairRecord.deleteMany({
+            where: {
+              OR: [
+                { tenantId: target.tenantId },
+                { productDetail: { is: { tenantId: target.tenantId } } },
+              ],
+            },
+          });
+          const ammunition = await transaction.ammunition.deleteMany({
+            where: { tenantId: target.tenantId },
+          });
+          const productDetails = await transaction.productDetail.deleteMany({
+            where: { tenantId: target.tenantId },
+          });
+          const products = await transaction.product.deleteMany({
+            where: { tenantId: target.tenantId },
+          });
+          const owners = await transaction.owner.deleteMany({
+            where: { tenantId: target.tenantId },
+          });
+          const warehouses = await transaction.warehouse.deleteMany({
+            where: { tenantId: target.tenantId },
+          });
+          const categories = await transaction.category.deleteMany({
+            where: { tenantId: target.tenantId },
+          });
+          const logs = await transaction.appLog.deleteMany({
+            where: { tenantId: target.tenantId },
+          });
+          const counts = {
+            transfers: transfers.count,
+            registrations: registrations.count,
+            repairs: repairs.count,
+            ammunition: ammunition.count,
+            productDetails: productDetails.count,
+            products: products.count,
+            owners: owners.count,
+            warehouses: warehouses.count,
+            categories: categories.count,
+            logs: logs.count,
+          };
+
+          await transaction.appLog.create({
+            data: {
+              userId: actor.id,
+              username: actor.username,
+              tenantId: actor.tenantId,
+              action: 'Xóa dữ liệu đơn vị',
+              detail: `${target.tenant.name} (${target.username}); ${Object.values(counts).reduce((sum, count) => sum + count, 0)} bản ghi`,
+            },
+          });
+          return { target, deletedRecords: counts };
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+
+      return {
+        username: target.username,
+        tenantName: target.tenant.name,
+        deletedRecords,
+        totalDeleted: Object.values(deletedRecords).reduce<number>((sum, count) => sum + Number(count), 0),
+      };
     });
   }
 

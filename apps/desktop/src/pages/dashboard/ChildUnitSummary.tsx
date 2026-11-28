@@ -102,7 +102,7 @@ export default function ChildUnitSummary({ children, category }: Props) {
                 </ul>
               ) : (
                 <p className="mt-4 rounded-lg bg-white px-3 py-4 text-sm text-slate-500">
-                  Đơn vị chưa có sản phẩm thuộc mục này.
+                  Đơn vị chưa có Khí tài thuộc mục này.
                 </p>
               )}
             </article>

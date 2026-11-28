@@ -61,7 +61,8 @@ export class AuthController {
   }
 
   @Post('child-accounts')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SYSADMIN')
   createChildAccount(@Req() req: any, @Body() dto: CreateChildAccountDto) {
     return this.authService.createChildAccount(req.user, dto);
   }

@@ -119,10 +119,10 @@ export default function Login() {
 
             <div>
               <h1 className="text-2xl font-extrabold tracking-[0.02em] text-blue-600">
-                QUẢN LÝ KHÍ TÀI
+                QUẢN LÝ VKTB - KT - ĐD
               </h1>
               <p className="mt-0.5 text-[11px] tracking-[0.5px] text-slate-500">
-                HỆ THỐNG QUẢN LÝ TRANG BỊ
+                HỆ THỐNG QUẢN LÝ VŨ KHÍ - TRANG BỊ - KHÍ TÀI - ĐẠN DƯỢC
               </p>
             </div>
           </div>

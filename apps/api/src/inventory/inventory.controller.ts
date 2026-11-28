@@ -70,6 +70,11 @@ export class InventoryController {
     return this.service.incomingTransfers(req.user);
   }
 
+  @Get('transfer/approval-history')
+  approvalHistory(@Req() req: any) {
+    return this.service.approvalHistory(req.user);
+  }
+
   @Get('transfer/outgoing')
   outgoingTransfers() {
     return this.service.outgoingTransfers();
@@ -100,9 +105,28 @@ export class InventoryController {
   respondToTransfer(
     @Req() req: any,
     @Param('id') id: string,
-    @Body() body: { accepted?: boolean },
+    @Body() body: { accepted?: boolean; reason?: string },
   ) {
-    return this.service.respondToTransfer(req.user, Number(id), body.accepted === true);
+    return this.service.respondToTransfer(
+      req.user,
+      Number(id),
+      body.accepted === true,
+      body.reason,
+    );
+  }
+
+  @Patch('transfer/batch/:batchId/respond')
+  respondToTransferBatch(
+    @Req() req: any,
+    @Param('batchId') batchId: string,
+    @Body() body: { accepted?: boolean; reason?: string },
+  ) {
+    return this.service.respondToTransferBatch(
+      req.user,
+      batchId,
+      body.accepted === true,
+      body.reason,
+    );
   }
 
   @Delete('transfer/:id')
@@ -144,7 +168,7 @@ export class InventoryController {
     await this.logService.create(
       req.user,
       'Cập nhật kho',
-      `Sản phẩm: "${updated.product.name}" | Serial: "${updated.serialNumber}" | Kho: "${updated.warehouse?.name ?? 'Chưa có'}"`,
+      `Khí tài: "${updated.product.name}" | Serial: "${updated.serialNumber}" | Kho: "${updated.warehouse?.name ?? 'Chưa có'}"`,
     );
     return updated;
   }

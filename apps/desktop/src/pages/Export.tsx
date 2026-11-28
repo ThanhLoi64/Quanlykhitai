@@ -17,11 +17,14 @@ import {
 } from "@mui/material";
 import { DataGrid } from "@mui/x-data-grid";
 import type { GridColDef } from "@mui/x-data-grid";
-import { Delete } from "@mui/icons-material";
 import { toast } from "sonner";
 import api from "../api/api";
-import TransferReceipt from "../components/TransferReceipt";
 import { useLocation } from "react-router-dom";
+import ExportHistoryTable from "./ExportHistoryTable";
+import {
+  exportStatusLabel,
+  getExportHistoryRows,
+} from "./exportHistory";
 
 type Recipient = {
   userId: number;
@@ -38,16 +41,6 @@ type Approver = {
   fullName: string;
   role: string;
 };
-
-function statusLabel(status: string) {
-  if (status === "PENDING") return "Chờ phê duyệt";
-  if (status === "ACCEPTED") return "Đã phê duyệt";
-  if (status === "REJECTED") return "Từ chối";
-  if (status === "PARTIAL") return "Hoàn tất một phần";
-  if (status === "IN_STOCK") return "Trong kho";
-  if (status === "REPAIR") return "Sửa chữa";
-  return "Đã biên chế";
-}
 
 function apiErrorMessage(error: unknown, fallback: string) {
   if (
@@ -87,7 +80,6 @@ export default function Export() {
   const [warehouseId, setWarehouseId] = useState("");
   const [approvalUserId, setApprovalUserId] = useState("");
   const [loading, setLoading] = useState(false);
-  const [receiptTransfer, setReceiptTransfer] = useState<any | null>(null);
   const [activeTab, setActiveTab] = useState<"export" | "history">("export");
   const [ammunition, setAmmunition] = useState<any[]>([]);
   const exportMode = useLocation().pathname.endsWith("/ammunition") ? "ammunition" : "equipment";
@@ -124,24 +116,6 @@ export default function Export() {
     () => new Map(outgoing.filter((transfer) => transfer.status === "PENDING" && transfer.ammunitionId).map((transfer) => [transfer.ammunitionId, transfer])),
     [outgoing],
   );
-  const transferGroups = useMemo(() => {
-    const groups = new Map<string, any[]>();
-    for (const transfer of outgoing) {
-      const key = transfer.batchId || `transfer-${transfer.id}`;
-      const group = groups.get(key) || [];
-      group.push(transfer);
-      groups.set(key, group);
-    }
-    return [...groups.values()];
-  }, [outgoing]);
-
-  function openTransferReceipt(transfer: any) {
-    const items = transfer.batchId
-      ? outgoing.filter((item) => item.batchId === transfer.batchId)
-      : transfer.items || [transfer];
-
-    setReceiptTransfer({ ...transfer, items });
-  }
 
   const categories = [
     ...new Map(
@@ -196,114 +170,13 @@ export default function Export() {
         <Chip
           size="small"
           color={params.value === "PENDING" ? "warning" : "success"}
-          label={statusLabel(params.value)}
+          label={exportStatusLabel(params.value)}
         />
       ),
     },
   ];
 
-  const historyColumns: GridColDef[] = [
-    { field: "stt", headerName: "STT", width: 80 },
-    {
-      field: "products",
-      headerName: "Sản phẩm trong phiếu",
-      flex: 1.5,
-      minWidth: 250,
-      sortable: false,
-      renderCell: (params) => (
-        <span
-          className="block w-full overflow-hidden text-ellipsis whitespace-nowrap text-sm"
-          title={params.row.items.map((item: any) => {
-            const identifier = item.productDetail?.serialNumber
-              ? ` · Số hiệu ${item.productDetail.serialNumber}`
-              : item.ammunition?.batch
-                ? ` · Lô ${item.ammunition.batch}`
-                : "";
-            const quantity = item.ammunitionId
-              ? ` · ${item.quantity} ${item.ammunition?.unit || "viên"}`
-              : "";
-            return `${item.product?.name || "Sản phẩm"}${identifier}${quantity}`;
-          }).join(", ")}
-        >
-          {params.row.items.map((item: any) => {
-            const identifier = item.productDetail?.serialNumber
-              ? ` · Số hiệu ${item.productDetail.serialNumber}`
-              : item.ammunition?.batch
-                ? ` · Lô ${item.ammunition.batch}`
-                : "";
-            const quantity = item.ammunitionId
-              ? ` · ${item.quantity} ${item.ammunition?.unit || "viên"}`
-              : "";
-            return `${item.product?.name || "Sản phẩm"}${identifier}${quantity}`;
-          }).join(", ")}
-        </span>
-      ),
-    },
-    { field: "toUsername", headerName: "Tài khoản nhận", flex: 1 },
-    { field: "approvalUsername", headerName: "Tài khoản phê duyệt", flex: 1 },
-    {
-      field: "status",
-      headerName: "Trạng thái",
-      width: 160,
-      renderCell: (params) => (
-        <Chip
-          size="small"
-          color={
-            params.value === "ACCEPTED"
-            ? "success"
-            : params.value === "REJECTED"
-              ? "error"
-              : params.value === "PARTIAL"
-                ? "info"
-                : "warning"
-          }
-          label={statusLabel(params.value)}
-        />
-      ),
-    },
-    {
-      field: "createdAt",
-      headerName: "Ngày lập",
-      width: 160,
-      valueGetter: (value) => value ? new Date(value).toLocaleDateString("vi-VN") : "-",
-    },
-    {
-      field: "receipt",
-      headerName: "Phiếu",
-      width: 240,
-      sortable: false,
-      filterable: false,
-      renderCell: (params) => (
-        <div className="flex items-center gap-2">
-          <Button size="small" variant="outlined" onClick={() => openTransferReceipt(params.row.transfer)}>
-            Xem phiếu
-          </Button>
-          {params.row.canDelete && (
-            <Button size="small" color="error" variant="outlined" onClick={() => deleteTransfer(params.row.transfer)} startIcon={<Delete />}>
-              Xóa
-            </Button>
-          )}
-        </div>
-      ),
-    },
-  ];
-
-  const historyRows = transferGroups.map((items, index) => {
-    const transfer = items[0];
-    const statuses = new Set(items.map((item) => item.status));
-    const status = statuses.size === 1 ? transfer.status : "PARTIAL";
-    return {
-      id: transfer.batchId || transfer.id,
-      stt: index + 1,
-      items,
-      toUsername: transfer.toUsername || "-",
-      approvalUsername: transfer.approvalUsername || "-",
-      status,
-      createdAt: transfer.createdAt,
-      transfer: { ...transfer, items, status },
-      canDelete: items.every((item) => item.status !== "ACCEPTED"),
-    };
-  });
+  const historyRows = getExportHistoryRows(outgoing);
 
   const ammunitionColumns: GridColDef[] = [
     { field: "stt", headerName: "STT", width: 80 },
@@ -449,8 +322,8 @@ export default function Export() {
     if (createdCount > 0) {
       toast.success(
         approvalRequired
-          ? `Đã tạo 1 phiếu xuất kho gồm ${createdCount} sản phẩm, chờ phê duyệt`
-          : `Đã xuất ${createdCount} sản phẩm trong 1 phiếu cho tài khoản nhánh con`,
+          ? `Đã tạo 1 phiếu xuất kho gồm ${createdCount} Khí tài, chờ phê duyệt`
+          : `Đã xuất ${createdCount} Khí tài trong 1 phiếu cho tài khoản nhánh con`,
       );
       await load();
     }
@@ -461,7 +334,7 @@ export default function Export() {
         .filter((id): id is number => typeof id === "number");
       setSelectedItemIds(failedIds);
       toast.error(
-        `${failedIds.length} sản phẩm chưa xuất được: ${failures[0].message}`,
+        `${failedIds.length} Khí tài chưa xuất được: ${failures[0].message}`,
       );
     } else {
       setExportDialogOpen(false);
@@ -556,11 +429,7 @@ export default function Export() {
           <DataGrid rows={ammunitionRows} columns={ammunitionColumns} pageSizeOptions={[10, 20, 50]} initialState={{ pagination: { paginationModel: { pageSize: 10 } } }} disableRowSelectionOnClick />
         </Box>
       </div>}
-      </> : <div className="overflow-hidden rounded-xl bg-white shadow">
-        <Box sx={{ height: 450, bgcolor: "background.paper" }}>
-          <DataGrid rows={historyRows} columns={historyColumns} pageSizeOptions={[10, 20, 50]} initialState={{ pagination: { paginationModel: { pageSize: 10 } } }} disableRowSelectionOnClick />
-        </Box>
-      </div>}
+      </> : <ExportHistoryTable transfers={outgoing} onDelete={deleteTransfer} />}
 
       <Dialog
         open={exportDialogOpen}
@@ -806,11 +675,14 @@ export default function Export() {
             onClick={createExport}
             disabled={loading || selectedExportItems.length === 0}
           >
-            {loading ? "Đang tạo phiếu..." : "Gửi phê duyệt"}
+            {loading
+              ? "Đang tạo phiếu..."
+              : approvalRequired
+                ? "Gửi phê duyệt"
+                : "Xuất kho"}
           </Button>
         </DialogActions>
       </Dialog>
-      {receiptTransfer && <TransferReceipt transfer={receiptTransfer} onClose={() => setReceiptTransfer(null)} />}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   UnlockKeyhole,
   Users,
 } from "lucide-react";
@@ -145,6 +146,10 @@ export default function AdminAccounts() {
   const [historyTarget, setHistoryTarget] = useState<ManagedAccount | null>(null);
   const [history, setHistory] = useState<LoginEvent[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [clearTarget, setClearTarget] = useState<ManagedAccount | null>(null);
+  const [clearConfirmation, setClearConfirmation] = useState("");
+  const [clearPassword, setClearPassword] = useState("");
+  const [clearingData, setClearingData] = useState(false);
 
   const loadData = useCallback(async (showLoading = true) => {
     if (showLoading) setLoading(true);
@@ -327,6 +332,29 @@ export default function AdminAccounts() {
     }
   };
 
+  const clearTenantData = async () => {
+    if (!clearTarget) return;
+    setClearingData(true);
+    try {
+      const response = await api.delete<{
+        totalDeleted: number;
+      }>(`/admin/accounts/${clearTarget.id}/data`, {
+        data: {
+          confirmationText: clearConfirmation,
+          password: clearPassword,
+        },
+      });
+      toast.success(`Đã xóa ${response.data.totalDeleted.toLocaleString("vi-VN")} bản ghi của đơn vị ${clearTarget.tenant.name}`);
+      setClearTarget(null);
+      setClearConfirmation("");
+      setClearPassword("");
+    } catch (error) {
+      toast.error(errorMessage(error, "Không thể xóa dữ liệu đơn vị"));
+    } finally {
+      setClearingData(false);
+    }
+  };
+
   if (currentUser?.role !== "SYSADMIN") return <Navigate to="/dashboard" replace />;
 
   const totalPages = Math.max(1, Math.ceil(totalAccounts / 10));
@@ -444,6 +472,19 @@ export default function AdminAccounts() {
                       <button type="button" onClick={() => void toggleActive(account)} title={account.isActive ? "Khóa tài khoản" : "Mở khóa tài khoản"} aria-label={`${account.isActive ? "Khóa" : "Mở khóa"} ${account.username}`} className={`rounded-md p-2 ${account.isActive ? "text-slate-600 hover:bg-slate-100 hover:text-amber-700" : "text-rose-700 hover:bg-rose-50"}`}>{account.isActive ? <UnlockKeyhole size={17} /> : <LockKeyhole size={17} />}</button>
                       <button type="button" onClick={() => { setPasswordTarget(account); setNewPassword(""); }} title="Đặt lại mật khẩu" aria-label={`Đặt lại mật khẩu ${account.username}`} className="rounded-md p-2 text-slate-600 hover:bg-slate-100 hover:text-blue-700"><KeyRound size={17} /></button>
                       <button type="button" onClick={() => void showHistory(account)} title="Lịch sử đăng nhập" aria-label={`Lịch sử đăng nhập ${account.username}`} className="rounded-md p-2 text-slate-600 hover:bg-slate-100 hover:text-blue-700"><Clock3 size={17} /></button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClearTarget(account);
+                          setClearConfirmation("");
+                          setClearPassword("");
+                        }}
+                        title={`Xóa toàn bộ dữ liệu đơn vị ${account.tenant.name}`}
+                        aria-label={`Xóa dữ liệu đơn vị ${account.tenant.name} qua tài khoản ${account.username}`}
+                        className="rounded-md p-2 text-rose-700 hover:bg-rose-50"
+                      >
+                        <Trash2 size={17} />
+                      </button>
                       <button type="button" onClick={() => void revokeSessions(account)} title="Buộc đăng xuất mọi nơi" aria-label={`Thu hồi phiên ${account.username}`} className="rounded-md p-2 text-slate-600 hover:bg-slate-100 hover:text-rose-700"><LogOut size={17} /></button>
                     </div>
                   </td>
@@ -555,6 +596,71 @@ export default function AdminAccounts() {
           )}
         </DialogContent>
         <DialogActions className="p-4"><button type="button" onClick={() => setHistoryTarget(null)} className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100">Đóng</button></DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(clearTarget)}
+        onClose={() => !clearingData && setClearTarget(null)}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle className="flex items-center gap-2 text-rose-800">
+          <Trash2 size={18} /> Xóa dữ liệu toàn đơn vị
+        </DialogTitle>
+        <DialogContent dividers>
+          <div className="space-y-4">
+            <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+              <p>
+                Thao tác này xóa vĩnh viễn dữ liệu nghiệp vụ và nhật ký hiện có của đơn vị{" "}
+                <strong>{clearTarget?.tenant.name}</strong>, dùng chung bởi mọi tài khoản trong đơn vị.
+                Tài khoản và cấu trúc đơn vị được giữ lại; đơn vị con không bị ảnh hưởng.
+              </p>
+              <p className="mt-2">
+                Nhật ký kiểm toán của thao tác xóa sẽ được lưu lại.
+              </p>
+            </div>
+            <label className="block text-sm font-medium text-slate-700">
+              Nhập chính xác <strong className="text-rose-700">xóa {clearTarget?.username}</strong>
+              <input
+                autoComplete="off"
+                value={clearConfirmation}
+                onChange={(event) => setClearConfirmation(event.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-rose-600"
+              />
+            </label>
+            <label className="block text-sm font-medium text-slate-700">
+              Mật khẩu SYSADMIN đang đăng nhập
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={clearPassword}
+                onChange={(event) => setClearPassword(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void clearTenantData();
+                }}
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-rose-600"
+              />
+            </label>
+          </div>
+        </DialogContent>
+        <DialogActions className="p-4">
+          <button
+            type="button"
+            onClick={() => setClearTarget(null)}
+            disabled={clearingData}
+            className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+          >
+            Hủy
+          </button>
+          <button
+            type="button"
+            onClick={() => void clearTenantData()}
+            disabled={clearingData || !clearConfirmation.trim() || !clearPassword}
+            className="rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+          >
+            {clearingData ? "Đang xóa..." : "Xóa toàn bộ dữ liệu đơn vị"}
+          </button>
+        </DialogActions>
       </Dialog>
     </div>
   );

@@ -1,10 +1,10 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class ImportInventoryItemDto {
-  @ApiPropertyOptional({ example: 1, description: 'ID của sản phẩm nếu đã có sẵn' })
+  @ApiPropertyOptional({ example: 1, description: 'ID của Khí tài nếu đã có sẵn' })
   productId?: number;
 
-  @ApiPropertyOptional({ example: 'AK-74', description: 'Tên sản phẩm từ file Excel' })
+  @ApiPropertyOptional({ example: 'AK-74', description: 'Tên Khí tài từ file Excel' })
   productName?: string;
 
   @ApiPropertyOptional({ example: 2, description: 'ID của kho nếu đã có sẵn' })
@@ -13,7 +13,7 @@ export class ImportInventoryItemDto {
   @ApiPropertyOptional({ example: 'Kho A', description: 'Tên kho từ file Excel' })
   warehouseName?: string;
 
-  @ApiPropertyOptional({ example: 'AK20250001', description: 'Số serial của sản phẩm' })
+  @ApiPropertyOptional({ example: 'AK20250001', description: 'Số serial của Khí tài' })
   serialNumber?: string;
 
   @ApiPropertyOptional({ example: '01 băng đạn, dây đeo', description: 'Phụ kiện đi kèm' })

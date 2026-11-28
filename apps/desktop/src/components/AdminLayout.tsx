@@ -1,9 +1,11 @@
-import { Home, LayoutDashboard, LogOut, Shield, Users } from "lucide-react";
+import { Code2, GitBranch, Home, LayoutDashboard, LogOut, Shield, Users } from "lucide-react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 const adminNavigation = [
   { to: "/admin", label: "Tổng quan", icon: LayoutDashboard, end: true },
   { to: "/admin/accounts", label: "Quản lý tài khoản", icon: Users },
+  { to: "/admin/hierarchy", label: "Phân cấp đơn vị", icon: GitBranch },
+  { to: "/admin/api-explorer", label: "API Explorer", icon: Code2 },
 ];
 
 export default function AdminLayout() {
@@ -17,7 +19,11 @@ export default function AdminLayout() {
 
   const pageTitle = location.pathname === "/admin/accounts"
     ? "Quản lý tài khoản"
-    : "Tổng quan hệ thống";
+    : location.pathname === "/admin/hierarchy"
+      ? "Phân cấp đơn vị"
+      : location.pathname === "/admin/api-explorer"
+        ? "API Explorer"
+      : "Tổng quan hệ thống";
 
   const logout = () => {
     localStorage.removeItem("token");

@@ -109,4 +109,39 @@ describe('AuthService', () => {
       }),
     );
   });
+
+  it('limits child accounts to tenants in the current account hierarchy', async () => {
+    prisma.tenant = {
+      findMany: jest.fn().mockResolvedValue([
+        { id: 4, name: 'dBB4', parentId: null },
+        { id: 5, name: 'dBB4 child', parentId: 4 },
+        { id: 6, name: 'dBB6', parentId: null },
+        { id: 7, name: 'dBB6 child', parentId: 6 },
+      ]),
+    };
+    prisma.user.findMany = jest.fn().mockResolvedValue([
+      {
+        id: 20,
+        username: 'child-of-dBB4',
+        fullName: 'Child of dBB4',
+        role: 'STAFF',
+        tenantId: 5,
+        isActive: true,
+      },
+    ]);
+
+    const accounts = await service.getChildAccounts({
+      tenantId: 4,
+      role: 'ADMIN',
+    });
+    expect(accounts.map((account) => account.username)).toEqual(['child-of-dBB4']);
+    expect(prisma.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          role: { in: ['STAFF', 'USER'] },
+          tenantId: { in: [5] },
+        },
+      }),
+    );
+  });
 });

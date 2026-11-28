@@ -3,7 +3,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 export class CreateProductDto {
   @ApiProperty({
     example: 'Súng AK',
-    description: 'Tên sản phẩm',
+    description: 'Tên Khí tài',
   })
   name!: string;
 
@@ -33,17 +33,17 @@ export class CreateProductDto {
 
   @ApiPropertyOptional({
     example: 'Việt Nam',
-    description: 'Xuất xứ sản phẩm',
+    description: 'Xuất xứ Khí tài',
   })
   origin?: string;
 
   @ApiPropertyOptional({
-    description: 'Lịch sử sử dụng sản phẩm',
+    description: 'Lịch sử sử dụng Khí tài',
   })
   usageHistory?: string;
 
   @ApiPropertyOptional({
-    description: 'Tài liệu liên quan đến sản phẩm',
+    description: 'Tài liệu liên quan đến Khí tài',
   })
   documents?: string;
 

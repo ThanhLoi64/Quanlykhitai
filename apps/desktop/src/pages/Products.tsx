@@ -18,10 +18,10 @@ import {
   Tab,
 } from "@mui/material";
 
-import { Add, Edit, Delete } from "@mui/icons-material";
+import { Add, Edit, Delete, SwapHoriz } from "@mui/icons-material";
 
 import { DataGrid } from "@mui/x-data-grid";
-import type { GridColDef } from "@mui/x-data-grid";
+import type { GridColDef, GridRowSelectionModel } from "@mui/x-data-grid";
 
 import { useNavigate } from "react-router-dom";
 
@@ -61,9 +61,18 @@ export default function Products() {
   const [modalTab, setModalTab] = useState("Thông tin chung");
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [transferDialogOpen, setTransferDialogOpen] = useState(false);
+  const [transferRecipients, setTransferRecipients] = useState<any[]>([]);
+  const [transferRecipientId, setTransferRecipientId] = useState("");
+  const [isLoadingRecipients, setIsLoadingRecipients] = useState(false);
+  const [isTransferring, setIsTransferring] = useState(false);
 
   // Tab đang được chọn
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
+  const [selectedProducts, setSelectedProducts] = useState<GridRowSelectionModel>({
+    type: "include",
+    ids: new Set(),
+  });
 
   const navigate = useNavigate();
 
@@ -130,6 +139,54 @@ export default function Products() {
   const filteredProducts = products.filter(
     (product) => product.categoryId === selectedCategory,
   );
+  const selectedProductIds = [...selectedProducts.ids].map(Number);
+
+  async function openProductTransferDialog() {
+    if (selectedProductIds.length === 0 || isLoadingRecipients) return;
+    setIsLoadingRecipients(true);
+    try {
+      const response = await api.get("/products/transfer/options");
+      setTransferRecipients(response.data.recipients);
+      setTransferRecipientId("");
+      setTransferDialogOpen(true);
+    } catch (error: any) {
+      const message = error.response?.data?.message;
+      toast.error(
+        Array.isArray(message)
+          ? message.join("; ")
+          : message || "Không thể tải danh sách tài khoản nhận",
+      );
+    } finally {
+      setIsLoadingRecipients(false);
+    }
+  }
+
+  async function transferSelectedProducts() {
+    if (selectedProductIds.length === 0 || !transferRecipientId || isTransferring) {
+      toast.error("Vui lòng chọn tài khoản nhận");
+      return;
+    }
+
+    setIsTransferring(true);
+    try {
+      const response = await api.post("/products/transfer", {
+        productIds: selectedProductIds,
+        toUserId: Number(transferRecipientId),
+      });
+      toast.success(`Đã chuyển ${response.data.created.length} Khí tài`);
+      setTransferDialogOpen(false);
+      setSelectedProducts({ type: "include", ids: new Set() });
+    } catch (error: any) {
+      const message = error.response?.data?.message;
+      toast.error(
+        Array.isArray(message)
+          ? message.join("; ")
+          : message || "Không thể chuyển Khí tài",
+      );
+    } finally {
+      setIsTransferring(false);
+    }
+  }
 
   // =========================
   // CREATE
@@ -412,9 +469,21 @@ export default function Products() {
           </Typography>
         </Box>
 
-        <Button variant="contained" startIcon={<Add />} onClick={openCreate}>
-          Thêm vũ khí - khí tài
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button
+            variant="contained"
+            color="warning"
+            startIcon={<SwapHoriz />}
+            onClick={openProductTransferDialog}
+            disabled={selectedProductIds.length === 0 || isLoadingRecipients}
+          >
+            {isLoadingRecipients ? "Đang tải..." : "Chuyển Khí tài"}
+            {selectedProductIds.length > 0 && ` (${selectedProductIds.length})`}
+          </Button>
+          <Button variant="contained" startIcon={<Add />} onClick={openCreate}>
+            Thêm vũ khí - khí tài
+          </Button>
+        </Stack>
       </Box>
 
       {/* CATEGORY TABS */}
@@ -463,6 +532,11 @@ export default function Products() {
             <DataGrid
               rows={filteredProducts}
               columns={columns}
+              checkboxSelection
+              disableRowSelectionExcludeModel
+              keepNonExistentRowsSelected
+              rowSelectionModel={selectedProducts}
+              onRowSelectionModelChange={setSelectedProducts}
               pageSizeOptions={[5, 10, 20, 50]}
               initialState={{
                 pagination: {
@@ -477,6 +551,54 @@ export default function Products() {
           </Box>
         </CardContent>
       </Card>
+
+      <Dialog
+        open={transferDialogOpen}
+        onClose={() => !isTransferring && setTransferDialogOpen(false)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>Chuyển Khí tài sang đơn vị khác</DialogTitle>
+        <DialogContent>
+          <Typography sx={{ mb: 2 }}>
+            Đã chọn {selectedProductIds.length} Khí tài để chuyển. Vui lòng chọn tài khoản nhận.    
+          </Typography>
+          <select
+            className="w-full rounded border p-2"
+            value={transferRecipientId}
+            onChange={(event) => setTransferRecipientId(event.target.value)}
+            disabled={isTransferring}
+          >
+            <option value="">Chọn tài khoản nhận</option>
+            {transferRecipients.map((recipient) => (
+              <option key={recipient.userId} value={recipient.userId}>
+              {recipient.username} ({recipient.fullName})
+              </option>
+            ))}
+          </select>
+          {transferRecipients.length === 0 && (
+            <Typography sx={{ mt: 1 }} color="text.secondary" variant="body2">
+              Không có tài khoản đơn vị khác để nhận Khí tài.
+            </Typography>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => setTransferDialogOpen(false)}
+            disabled={isTransferring}
+          >
+            Hủy
+          </Button>
+          <Button
+            variant="contained"
+            color="warning"
+            onClick={transferSelectedProducts}
+            disabled={isTransferring || !transferRecipientId || transferRecipients.length === 0}
+          >
+            {isTransferring ? "Đang chuyển..." : "Chuyển Khí tài"}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* =========================
           CREATE / EDIT MODAL

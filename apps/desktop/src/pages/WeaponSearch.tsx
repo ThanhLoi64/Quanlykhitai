@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Search, X } from "lucide-react";
+import { Search, SlidersHorizontal, X } from "lucide-react";
 import { toast } from "sonner";
 import api from "../api/api";
 import { Box, Chip } from "@mui/material";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import type { ProductDetailSearchResult } from "../types/ProductDetailSearchResult";
 
 function statusLabel(status?: string) {
   if (status === "IN_STOCK") return "Trong kho";
@@ -19,7 +20,7 @@ export default function WeaponSearch() {
   const [searchField, setSearchField] = useState(
     () => searchParams.get("field") || "product",
   );
-  const [results, setResults] = useState<any[]>([]);
+  const [results, setResults] = useState<ProductDetailSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
 
   async function search(value = query) {
@@ -49,12 +50,16 @@ export default function WeaponSearch() {
   const rows = results.map((item) => {
     const registration = item.registrations?.[0];
     return {
-      id: item.id,
+      id: `${item.recordType}-${item.id}`,
+      recordType: item.recordType === "ammunition" ? "Đạn dược" : "Vũ khí - khí tài",
       productName: item.product?.name || "-",
-      serialNumber: item.serialNumber || "-",
+      serialNumber: item.serialNumber || item.batch || "-",
       warehouseName: item.warehouse?.name || "-",
-      status: item.status,
-      ownerName: item.owner?.fullName || registration?.owner?.fullName || "Chưa biên chế",
+      quantity: item.quantity === undefined ? "-" : `${item.quantity} ${item.unit || ""}`.trim(),
+      status: item.recordType === "ammunition" ? `Năm ${item.productionYear}` : item.status,
+      ownerName: item.recordType === "ammunition"
+        ? "-"
+        : item.owner?.fullName || registration?.owner?.fullName || "Chưa biên chế",
       department: item.owner?.department || "-",
       registeredAt: registration?.registeredAt
         ? new Date(registration.registeredAt).toLocaleDateString("vi-VN")
@@ -63,9 +68,11 @@ export default function WeaponSearch() {
   });
 
   const columns: GridColDef[] = [
-    { field: "productName", headerName: "Khí tài", flex: 1.2, minWidth: 190 },
-    { field: "serialNumber", headerName: "Số hiệu", flex: 1, minWidth: 140 },
+    { field: "recordType", headerName: "Loại", width: 150 },
+    { field: "productName", headerName: "Tên vũ khí / đạn", flex: 1.2, minWidth: 190 },
+    { field: "serialNumber", headerName: "Số hiệu / lô", flex: 1, minWidth: 140 },
     { field: "warehouseName", headerName: "Đầu mối", flex: 1, minWidth: 140 },
+    { field: "quantity", headerName: "Số lượng", width: 120 },
     {
       field: "status",
       headerName: "Trạng thái",
@@ -86,12 +93,11 @@ export default function WeaponSearch() {
   return (
     <div className="space-y-6 p-6">
       <header>
-        <h1 className="mt-2 text-3xl font-bold text-slate-800">Tìm kiếm vũ khí - khí tài</h1>
-        <p className="mt-2 text-slate-500">Tìm theo tên khí tài, số hiệu hoặc quân nhân đang được biên chế.</p>
+        <h1 className="mt-2 text-3xl font-bold text-slate-800">Tra cứu vũ khí - khí tài và đạn dược</h1>
+        <p className="mt-2 text-slate-500">Tìm theo tên, số hiệu, lô đạn hoặc quân nhân đang được biên chế.</p>
       </header>
 
-      <div className="flex max-w-4xl flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-      
+      <div className="flex max-w-5xl flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         <Search className="ml-2 text-slate-400" size={22} />
         <input
           value={query}
@@ -117,12 +123,19 @@ export default function WeaponSearch() {
           <option value="serial">Số hiệu</option>
           <option value="owner">Quân nhân</option>
         </select>
+        <Link
+          to="/weapon-search/advanced"
+          className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+        >
+          <SlidersHorizontal size={17} />
+          Tra cứu nâng cao
+        </Link>
       </div>
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <h2 className="font-bold text-slate-800">Kết quả tra cứu</h2>
-          <span className="text-sm text-slate-500">{loading ? "Đang tìm..." : `${results.length} khí tài`}</span>
+          <span className="text-sm text-slate-500">{loading ? "Đang tìm..." : `${results.length} kết quả`}</span>
         </div>
         <Box sx={{ height: 430, width: "100%" }}>
           <DataGrid
@@ -131,7 +144,7 @@ export default function WeaponSearch() {
             loading={loading}
             pageSizeOptions={[10, 20, 50]}
             initialState={{ pagination: { paginationModel: { pageSize: 10, page: 0 } } }}
-            localeText={{ noRowsLabel: "Không tìm thấy khí tài phù hợp." }}
+            localeText={{ noRowsLabel: "Không tìm thấy vũ khí hoặc đạn dược phù hợp." }}
             disableRowSelectionOnClick
           />
         </Box>

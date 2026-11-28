@@ -1,15 +1,42 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { AdminAccountsService } from './admin-accounts.service';
 
 describe('AdminAccountsService', () => {
   let service: AdminAccountsService;
   let prisma: any;
+  let transaction: any;
   let tenantStorage: AsyncLocalStorage<number | null>;
 
   beforeEach(() => {
     tenantStorage = new AsyncLocalStorage<number | null>();
+    transaction = {
+      tenant: {
+        create: jest.fn(),
+        findMany: jest.fn(),
+        update: jest.fn(),
+      },
+      user: {
+        create: jest.fn(),
+        findUnique: jest.fn(),
+        findMany: jest.fn(),
+        update: jest.fn(),
+      },
+      transfer: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      registration: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
+      repairRecord: { deleteMany: jest.fn().mockResolvedValue({ count: 3 }) },
+      ammunition: { deleteMany: jest.fn().mockResolvedValue({ count: 4 }) },
+      productDetail: { deleteMany: jest.fn().mockResolvedValue({ count: 5 }) },
+      product: { deleteMany: jest.fn().mockResolvedValue({ count: 6 }) },
+      owner: { deleteMany: jest.fn().mockResolvedValue({ count: 7 }) },
+      warehouse: { deleteMany: jest.fn().mockResolvedValue({ count: 8 }) },
+      category: { deleteMany: jest.fn().mockResolvedValue({ count: 9 }) },
+      appLog: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 10 }),
+        create: jest.fn().mockResolvedValue({}),
+      },
+    };
     prisma = {
       runWithoutTenant: (callback: () => unknown) => tenantStorage.run(null, callback),
       user: {
@@ -21,15 +48,18 @@ describe('AdminAccountsService', () => {
       },
       tenant: {
         create: jest.fn(),
+        findMany: jest.fn(),
+        update: jest.fn(),
       },
-      $transaction: jest.fn((callback: (transaction: any) => unknown) =>
-        callback({
-          tenant: { create: prisma.tenant.create },
-          user: { create: prisma.user.create },
-        }),
-      ),
+      $transaction: jest.fn((callback: (transaction: any) => unknown) => callback(transaction)),
       appLog: { create: jest.fn().mockResolvedValue({}) },
     };
+    transaction.tenant.create = prisma.tenant.create;
+    transaction.tenant.findMany = prisma.tenant.findMany;
+    transaction.tenant.update = prisma.tenant.update;
+    transaction.user.create = prisma.user.create;
+    transaction.user.findMany = prisma.user.findMany;
+    transaction.user.update = prisma.user.update;
     service = new AdminAccountsService(prisma);
   });
 
@@ -89,7 +119,7 @@ describe('AdminAccountsService', () => {
     expect(await bcrypt.compare('initial-password', update.data.password)).toBe(true);
   });
 
-  it('creates a new child tenant and assigns it to each new account', async () => {
+  it('creates a new child tenant and assigns its account to the tenant', async () => {
     prisma.user.findUnique.mockResolvedValue(null);
     prisma.tenant.create.mockResolvedValue({ id: 42 });
     prisma.user.create.mockResolvedValue({
@@ -123,5 +153,159 @@ describe('AdminAccountsService', () => {
       }),
     );
     expect(created).toMatchObject({ username: 'new-admin', role: 'ADMIN' });
+  });
+
+  it('updates a tenant parent and records the change', async () => {
+    prisma.tenant.findMany.mockResolvedValue([
+      { id: 1, name: 'Root', parentId: null },
+      { id: 2, name: 'Parent', parentId: 1 },
+      { id: 3, name: 'Unit', parentId: null },
+    ]);
+    prisma.tenant.update.mockResolvedValue({ id: 3, name: 'Unit', parentId: 2 });
+
+    const updated = await service.updateTenantHierarchy(
+      { id: 1, username: 'root', tenantId: 1 },
+      3,
+      2,
+    );
+
+    expect(updated).toEqual({ id: 3, name: 'Unit', parentId: 2 });
+    expect(prisma.tenant.update).toHaveBeenCalledWith({
+      where: { id: 3 },
+      data: { parentId: 2 },
+      select: { id: true, name: true, parentId: true },
+    });
+    expect(prisma.appLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'Cập nhật phân cấp đơn vị' }),
+    }));
+  });
+
+  it('rejects making a descendant tenant the parent', async () => {
+    prisma.tenant.findMany.mockResolvedValue([
+      { id: 1, name: 'Root', parentId: null },
+      { id: 2, name: 'Child', parentId: 1 },
+      { id: 3, name: 'Grandchild', parentId: 2 },
+    ]);
+
+    await expect(
+      service.updateTenantHierarchy(
+        { id: 1, username: 'root', tenantId: 1 },
+        1,
+        3,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.tenant.update).not.toHaveBeenCalled();
+  });
+
+  it('clears only the selected tenant data after password confirmation and preserves its accounts', async () => {
+    const passwordHash = await bcrypt.hash('correct-password', 4);
+    prisma.user.findUnique.mockResolvedValue({
+      password: passwordHash,
+      role: 'SYSADMIN',
+      isActive: true,
+    });
+    transaction.user.findUnique.mockResolvedValue({
+      id: 8,
+      username: 'unit-admin',
+      tenantId: 42,
+      tenant: { name: 'Đơn vị 42' },
+    });
+
+    const result = await service.clearTenantData(
+      { id: 1, username: 'root', tenantId: 1 },
+      8,
+      'xóa unit-admin',
+      'correct-password',
+    );
+
+    expect(result).toMatchObject({
+      username: 'unit-admin',
+      tenantName: 'Đơn vị 42',
+      totalDeleted: 55,
+      deletedRecords: { transfers: 1, logs: 10 },
+    });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(transaction.transfer.deleteMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { tenantId: 42 },
+          { fromTenantId: 42 },
+          { toTenantId: 42 },
+          { approvalTenantId: 42 },
+          { productDetail: { is: { tenantId: 42 } } },
+          { ammunition: { is: { tenantId: 42 } } },
+          { product: { is: { tenantId: 42 } } },
+        ],
+      },
+    });
+    expect(transaction.registration.deleteMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { tenantId: 42 },
+          { detail: { is: { tenantId: 42 } } },
+          { owner: { is: { tenantId: 42 } } },
+          { product: { is: { tenantId: 42 } } },
+        ],
+      },
+    });
+    expect(transaction.repairRecord.deleteMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { tenantId: 42 },
+          { productDetail: { is: { tenantId: 42 } } },
+        ],
+      },
+    });
+    for (const model of ['ammunition', 'productDetail', 'product', 'owner', 'warehouse', 'category', 'appLog']) {
+      expect(transaction[model].deleteMany).toHaveBeenCalledWith({ where: { tenantId: 42 } });
+    }
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(transaction.appLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'Xóa dữ liệu đơn vị' }),
+    }));
+  });
+
+  it('rejects a wrong confirmation phrase without deleting data', async () => {
+    const passwordHash = await bcrypt.hash('correct-password', 4);
+    prisma.user.findUnique.mockResolvedValue({
+      password: passwordHash,
+      role: 'SYSADMIN',
+      isActive: true,
+    });
+    transaction.user.findUnique.mockResolvedValue({
+      id: 8,
+      username: 'unit-admin',
+      tenantId: 42,
+      tenant: { name: 'Đơn vị 42' },
+    });
+
+    await expect(
+      service.clearTenantData(
+        { id: 1, username: 'root', tenantId: 1 },
+        8,
+        'xóa tài khoản khác',
+        'correct-password',
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(transaction.transfer.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects an incorrect SYSADMIN password without deleting data', async () => {
+    const passwordHash = await bcrypt.hash('correct-password', 4);
+    prisma.user.findUnique.mockResolvedValue({
+      password: passwordHash,
+      role: 'SYSADMIN',
+      isActive: true,
+    });
+
+    await expect(
+      service.clearTenantData(
+        { id: 1, username: 'root', tenantId: 1 },
+        8,
+        'xóa unit-admin',
+        'wrong-password',
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

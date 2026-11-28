@@ -18,10 +18,14 @@ import {
   Bell,
   LogOut,
 } from "lucide-react";
-import { Badge, IconButton, Menu as MuiMenu, MenuItem } from "@mui/material";
+import {
+  Badge,
+  IconButton,
+  Menu as MuiMenu,
+  MenuItem,
+} from "@mui/material";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import api from "../api/api";
-import TransferReceipt from "./TransferReceipt";
 import ThemeToggle from "./ThemeToggle";
 
 type ConnectionState =
@@ -30,6 +34,25 @@ type ConnectionState =
   | "slow"
   | "offline"
   | "server-unreachable";
+
+function groupIncomingTransfers(transfers: any[]) {
+  const groups = new Map<string, any[]>();
+  for (const transfer of transfers) {
+    const key = String(transfer.batchId || `transfer-${transfer.id}`);
+    const items = groups.get(key) || [];
+    items.push(transfer);
+    groups.set(key, items);
+  }
+
+  return [...groups.values()].map((items) => ({
+    ...items[0],
+    items,
+  }));
+}
+
+function transferNotificationId(transfer: any) {
+  return `transfer-${transfer.batchId || transfer.id}`;
+}
 
 export default function Layout() {
   const [collapsed, setCollapsed] = useState(false);
@@ -45,12 +68,12 @@ export default function Layout() {
   const [notificationAnchor, setNotificationAnchor] =
     useState<null | HTMLElement>(null);
   const [userAnchor, setUserAnchor] = useState<null | HTMLElement>(null);
-  const [receiptTransfer, setReceiptTransfer] = useState<any | null>(null);
   const viewedNotificationIds = useRef(new Set<string>());
   const location = useLocation();
   const navigate = useNavigate();
   const user = JSON.parse(localStorage.getItem("user") || "null");
-  const canManageChildren = ["SYSADMIN", "ADMIN", "STAFF"].includes(user?.role);
+  const canManageChildren = user?.role === "SYSADMIN";
+  const incomingRequests = groupIncomingTransfers(incomingTransfers);
 
   const handleSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -78,33 +101,23 @@ export default function Layout() {
         )
         .slice(0, 5);
       const transfers = transfersRes.data;
+      const requests = groupIncomingTransfers(transfers);
 
       setNotifications(latest);
       setIncomingTransfers(transfers);
       const notificationIds = [
         ...latest.map((log: any) => `log-${log.id}`),
-        ...transfers.map((transfer: any) => `transfer-${transfer.id}`),
+        ...requests.map(transferNotificationId),
       ];
       setUnreadCount(
         notificationIds.filter((id) => !viewedNotificationIds.current.has(id))
           .length,
       );
-      return { latest, transfers };
+      return { latest, transfers: requests };
     } catch {
       return null;
     }
   }
-
-  const respondToTransfer = async (id: number, accepted: boolean) => {
-    try {
-      await api.patch(`/inventory/transfer/${id}/respond`, { accepted });
-      setIncomingTransfers((current) =>
-        current.filter((transfer) => transfer.id !== id),
-      );
-    } catch (err: any) {
-      alert(err.response?.data?.message || "Không thể xử lý phiếu chuyển");
-    }
-  };
 
   const handleNotificationOpen = async (
     event: React.MouseEvent<HTMLElement>,
@@ -115,7 +128,7 @@ export default function Layout() {
       viewedNotificationIds.current.add(`log-${log.id}`),
     );
     loaded?.transfers.forEach((transfer: any) =>
-      viewedNotificationIds.current.add(`transfer-${transfer.id}`),
+      viewedNotificationIds.current.add(transferNotificationId(transfer)),
     );
     setUnreadCount(0);
   };
@@ -351,6 +364,29 @@ export default function Layout() {
             <Search size={navIconSize} />
             {!collapsed && <span>Tra cứu khí tài</span>}
           </NavLink>
+          {["SYSADMIN", "ADMIN", "STAFF"].includes(user?.role) && (
+            <NavLink to="/approval-history" className={menuClass}>
+              <ShieldCheck size={navIconSize} />
+              {!collapsed && <span> Phê Duyệt</span>}
+              {incomingRequests.length > 0 && (
+                <span
+                  aria-label={`${incomingRequests.length} yêu cầu đang chờ phê duyệt`}
+                  title={
+                    collapsed
+                      ? `${incomingRequests.length} yêu cầu đang chờ phê duyệt`
+                      : undefined
+                  }
+                  className={`inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold leading-none text-white shadow-sm animate-approval-badge-shake ${
+                    collapsed ? "absolute right-1 top-1" : "ml-auto"
+                  }`}
+                >
+                  {incomingRequests.length > 99
+                    ? "99+"
+                    : incomingRequests.length}
+                </span>
+              )}
+            </NavLink>
+          )}
 
           <button
             type="button"
@@ -380,7 +416,7 @@ export default function Layout() {
             >
               <NavLink to="/products" className={menuClass}>
                 <ListCheck size={navIconSize} />
-                <span>Danh sách vũ khí</span>
+                <span>Danh mục vũ khí</span>
               </NavLink>
               <div className="space-y-1">
                 <button
@@ -578,9 +614,9 @@ export default function Layout() {
                 </MenuItem>
               ) : (
                 <>
-                  {incomingTransfers.map((transfer) => (
+                  {incomingRequests.map((transfer) => (
                     <MenuItem
-                      key={`transfer-${transfer.id}`}
+                      key={transferNotificationId(transfer)}
                       sx={{
                         whiteSpace: "normal",
                         alignItems: "flex-start",
@@ -592,35 +628,34 @@ export default function Layout() {
                       <div className="w-full">
                         <div className="font-semibold text-slate-800">
                           Yêu cầu xuất kho
+                          {transfer.items.length > 1 &&
+                            ` (${transfer.items.length} vũ khí - khí tài)`}
                         </div>
                         <div className="mt-1 text-sm text-slate-600">
                           {transfer.fromUsername || "Tài khoản khác"} muốn xuất{" "}
-                          {transfer.product?.name || "-"} đến tài khoản{" "}
+                          {transfer.items
+                            .map((item: any) => {
+                              const name = item.product?.name || "Khí tài";
+                              const identifier = item.productDetail?.serialNumber
+                                ? ` (${item.productDetail.serialNumber})`
+                                : item.ammunition?.batch
+                                  ? ` (lô ${item.ammunition.batch})`
+                                  : "";
+                              return `${name}${identifier}`;
+                            })
+                            .join(", ")}{" "}
+                          đến tài khoản{" "}
                           {transfer.toUsername || "-"}
-                        </div>
-                        <div className="mt-1 text-xs text-slate-400">
-                          Số hiệu: {transfer.productDetail?.serialNumber || "-"}
                         </div>
                         <div className="mt-3 flex gap-2">
                           <button
                             className="rounded border border-blue-600 px-3 py-1 text-xs text-blue-600 hover:bg-blue-50"
-                            onClick={() => setReceiptTransfer(transfer)}
+                            onClick={() => {
+                              setNotificationAnchor(null);
+                              navigate("/approval-history");
+                            }}
                           >
-                            Xem phiếu xuất kho
-                          </button>
-                          <button
-                            className="rounded bg-green-600 px-3 py-1 text-xs text-white"
-                            onClick={() => respondToTransfer(transfer.id, true)}
-                          >
-                            Chấp nhận
-                          </button>
-                          <button
-                            className="rounded bg-red-600 px-3 py-1 text-xs text-white"
-                            onClick={() =>
-                              respondToTransfer(transfer.id, false)
-                            }
-                          >
-                            Từ chối
+                            Xem chi tiết
                           </button>
                         </div>
                       </div>
@@ -738,12 +773,6 @@ export default function Layout() {
           <Outlet />
         </div>
       </main>
-      {receiptTransfer && (
-        <TransferReceipt
-          transfer={receiptTransfer}
-          onClose={() => setReceiptTransfer(null)}
-        />
-      )}
     </div>
   );
 }

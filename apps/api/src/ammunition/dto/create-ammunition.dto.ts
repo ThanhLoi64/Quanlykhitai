@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateAmmunitionDto {
-  @ApiProperty({ example: 12, description: 'ID loại đạn trong danh sách sản phẩm' })
+  @ApiProperty({ example: 12, description: 'ID loại đạn trong danh sách Khí tài' })
   productId!: number;
 
   @ApiPropertyOptional({ example: 3, description: 'ID đầu mối nhập kho' })

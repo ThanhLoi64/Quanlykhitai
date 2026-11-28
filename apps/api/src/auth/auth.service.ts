@@ -11,6 +11,28 @@ import * as bcrypt from 'bcrypt';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { CreateChildAccountDto } from './dto/create-child-account.dto';
 
+type TenantNode = { id: number; parentId: number | null };
+
+function getDescendantTenantIds(tenants: TenantNode[], ancestorId: number) {
+  const childrenByParent = new Map<number, number[]>();
+  for (const tenant of tenants) {
+    if (tenant.parentId === null) continue;
+    const children = childrenByParent.get(tenant.parentId) ?? [];
+    children.push(tenant.id);
+    childrenByParent.set(tenant.parentId, children);
+  }
+
+  const descendants = new Set<number>();
+  const pending = [...(childrenByParent.get(ancestorId) ?? [])];
+  while (pending.length > 0) {
+    const tenantId = pending.pop()!;
+    if (descendants.has(tenantId)) continue;
+    descendants.add(tenantId);
+    pending.push(...(childrenByParent.get(tenantId) ?? []));
+  }
+  return descendants;
+}
+
 
 @Injectable()
 export class AuthService {
@@ -141,25 +163,18 @@ async getChildWeaponSummary(user: { tenantId: number; role: string }) {
   if (!roles) return [];
 
   return this.prisma.runWithoutTenant(async () => {
-    const tenants = await this.prisma.$queryRaw<
-      Array<{ id: number; name: string; parentId: number | null; displayOrder: number }>
-    >`SELECT "id", "name", "parentId", "displayOrder" FROM "Tenant"`;
-    const [childUsers, products, ammunition] = await Promise.all([
-      this.prisma.user.findMany({
-        where: { role: { in: roles as any } },
-        select: { username: true, fullName: true, role: true, tenantId: true },
-      }),
-      this.prisma.product.findMany({
-        include: {
-          category: true,
-          details: { include: { owner: true, warehouse: true } },
-        },
-      }),
-      this.prisma.ammunition.findMany({
-        include: { product: { include: { category: true } } },
-      }),
-    ]);
+    const tenants = await this.prisma.tenant.findMany({
+      select: { id: true, name: true, parentId: true, displayOrder: true },
+    });
+    const visibleTenantIds = user.role === 'SYSADMIN'
+      ? tenants.map((tenant) => tenant.id)
+      : [...getDescendantTenantIds(tenants, user.tenantId)];
+    if (visibleTenantIds.length === 0) return [];
 
+    const childUsers = await this.prisma.user.findMany({
+        where: { role: { in: roles as any }, tenantId: { in: visibleTenantIds } },
+        select: { username: true, fullName: true, role: true, tenantId: true },
+      });
     const childIds = [...new Set(childUsers.map((account) => account.tenantId))].sort(
       (leftId, rightId) => {
         const left = tenants.find((tenant) => tenant.id === leftId);
@@ -167,6 +182,21 @@ async getChildWeaponSummary(user: { tenantId: number; role: string }) {
         return (left?.displayOrder ?? 0) - (right?.displayOrder ?? 0) || leftId - rightId;
       },
     );
+    if (childIds.length === 0) return [];
+
+    const [products, ammunition] = await Promise.all([
+      this.prisma.product.findMany({
+        where: { tenantId: { in: childIds } },
+        include: {
+          category: true,
+          details: { include: { owner: true, warehouse: true } },
+        },
+      }),
+      this.prisma.ammunition.findMany({
+        where: { tenantId: { in: childIds } },
+        include: { product: { include: { category: true } } },
+      }),
+    ]);
 
     return childIds.map((tenantId) => {
       const tenant = tenants.find((item) => item.id === tenantId)!;
@@ -233,9 +263,16 @@ async getChildAccounts(user: { tenantId: number; role: string }) {
     const tenants = await this.prisma.tenant.findMany({
       select: { id: true, name: true, parentId: true },
     });
+    const visibleTenantIds = user.role === 'SYSADMIN'
+      ? tenants.map((tenant) => tenant.id)
+      : [...getDescendantTenantIds(tenants, user.tenantId)];
+    if (visibleTenantIds.length === 0) return [];
 
     const accounts = await this.prisma.user.findMany({
-      where: { role: { in: roles as any } },
+      where: {
+        role: { in: roles as any },
+        tenantId: { in: visibleTenantIds },
+      },
       select: { id: true, username: true, fullName: true, role: true, tenantId: true, isActive: true },
       orderBy: { username: 'asc' },
     });
@@ -247,7 +284,10 @@ async getChildAccounts(user: { tenantId: number; role: string }) {
   });
 }
 
-async createChildAccount(user: { tenantId: number; role: string }, dto: CreateChildAccountDto) {
+async createChildAccount(user: { id: number; tenantId: number; role: string }, dto: CreateChildAccountDto) {
+  if (user.role !== 'SYSADMIN') {
+    throw new ForbiddenException('Chỉ tài khoản SYSADMIN được tạo tài khoản');
+  }
   const childRole = ({ SYSADMIN: 'ADMIN', ADMIN: 'STAFF', STAFF: 'USER' } as Record<string, string>)[user.role];
   if (!childRole) throw new ForbiddenException('Tài khoản này không được tạo tài khoản con');
 
@@ -266,6 +306,7 @@ async createChildAccount(user: { tenantId: number; role: string }, dto: CreateCh
         fullName: dto.fullName,
         role: childRole as any,
         tenantId: tenant.id,
+        parentUserId: user.id,
         mustChangePassword: true,
       },
       select: {

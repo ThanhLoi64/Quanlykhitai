@@ -132,8 +132,8 @@ export default function ChildAccounts() {
     }
   };
 
-  if (!nextRole) {
-    return <div className="p-8 text-slate-600">Tài khoản USER không có cấp dưới.</div>;
+  if (currentUser?.role !== "SYSADMIN") {
+    return <div className="p-8 text-slate-600">Chỉ tài khoản SYSADMIN được quản lý tài khoản cấp dưới.</div>;
   }
 
   return (

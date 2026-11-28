@@ -3,7 +3,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 export class CreateInventoryDto {
   @ApiProperty({
     example: 1,
-    description: 'ID của sản phẩm',
+    description: 'ID của Khí tài',
   })
   productId!: number;
 
@@ -15,7 +15,7 @@ export class CreateInventoryDto {
 
   @ApiProperty({
     example: 'AK20250001',
-    description: 'Số serial của sản phẩm',
+    description: 'Số serial của Khí tài',
   })
   serialNumber!: string;
 

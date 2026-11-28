@@ -26,7 +26,7 @@ return this.service.findAll();
 }
 
 	@Get('search')
-	search(@Query('q') query?: string, @Query('field') field?: string) {
-	return this.service.search(query, field);
+	search(@Query() query: Record<string, string | undefined>) {
+	return this.service.search(query.q, query.field, query);
 	}
 }

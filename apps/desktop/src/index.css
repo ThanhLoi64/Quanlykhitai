@@ -159,6 +159,56 @@ body {
 	color: var(--color-chrome-accent) !important;
 }
 
+@page {
+	size: A4;
+	margin: 15mm;
+}
+
+@media print {
+	html,
+	body,
+	#root {
+		height: auto !important;
+		overflow: visible !important;
+		background: #fff !important;
+	}
+
+	#root {
+		height: 0 !important;
+	}
+
+	body * {
+		visibility: hidden;
+	}
+
+	.transfer-receipt-overlay,
+	.transfer-receipt-overlay * {
+		visibility: visible;
+	}
+
+	.transfer-receipt-overlay {
+		position: fixed !important;
+		inset: 0 0 auto !important;
+		display: block !important;
+		width: 100% !important;
+		overflow: visible !important;
+		padding: 0 !important;
+		background: transparent !important;
+	}
+
+	.transfer-receipt-content {
+		position: static !important;
+		width: 100% !important;
+		max-width: none !important;
+		max-height: none !important;
+		margin: 0 !important;
+		padding: 0 !important;
+		overflow: visible !important;
+		border-radius: 0 !important;
+		box-shadow: none !important;
+	}
+}
+
 .theme-chrome-control {
 	border-color: var(--color-chrome-border);
 	color: var(--color-chrome-accent);
@@ -310,4 +360,35 @@ textarea {
 .sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
 	background: color-mix(in srgb, var(--color-accent) 58%, transparent);
 	background-clip: padding-box;
+}
+
+@keyframes approval-badge-shake {
+	0%,
+	2%,
+	4%,
+	6%,
+	8%,
+	10%,
+	100% {
+		transform: translateX(0) rotate(0);
+	}
+	1%,
+	5%,
+	9% {
+		transform: translateX(-2px) rotate(-8deg);
+	}
+	3%,
+	7% {
+		transform: translateX(2px) rotate(8deg);
+	}
+}
+
+.animate-approval-badge-shake {
+	animation: approval-badge-shake 5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.animate-approval-badge-shake {
+		animation: none;
+	}
 }

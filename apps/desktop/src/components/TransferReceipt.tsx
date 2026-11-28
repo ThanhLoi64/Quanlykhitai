@@ -1,3 +1,5 @@
+import { Printer } from "lucide-react";
+
 type TransferReceiptProps = {
   transfer: any;
   onClose: () => void;
@@ -37,8 +39,13 @@ export default function TransferReceipt({ transfer, onClose }: TransferReceiptPr
     ? "CHỜ PHÊ DUYỆT"
     : transfer.status === "PARTIAL"
       ? "HOÀN TẤT MỘT PHẦN"
+      : transfer.status === "REJECTED"
+        ? "ĐÃ TỪ CHỐI"
       : transfer.status;
   const items = Array.isArray(transfer.items) ? transfer.items : [transfer];
+  const rejectionReason = items.find(
+    (item: any) => item.status === "REJECTED" && item.note?.trim(),
+  )?.note?.trim();
   const receiptNumber = transfer.batchId
     ? `PX-${transfer.batchId}`
     : `PX-${transfer.id ?? "-"}`;
@@ -50,20 +57,32 @@ export default function TransferReceipt({ transfer, onClose }: TransferReceiptPr
 
   return (
     <div
-      className="fixed inset-0 z-60 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4"
+      className="transfer-receipt-overlay fixed inset-0 z-60 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4"
       onClick={onClose}
     >
       <div
-        className="relative max-h-[88vh] w-full max-w-[180mm] overflow-y-auto rounded-lg bg-white px-5 py-5 text-slate-900 shadow-2xl print:max-h-none print:overflow-visible print:shadow-none"
+        className="transfer-receipt-content relative max-h-[88vh] w-full max-w-[180mm] overflow-y-auto rounded-lg bg-white px-5 py-5 text-slate-900 shadow-2xl print:max-h-none print:overflow-visible print:shadow-none"
         onClick={(event) => event.stopPropagation()}
       >
-        <button
-          onClick={onClose}
-          className="absolute right-3 top-3 rounded-lg px-2 py-1 text-xl text-slate-400 hover:bg-slate-100 hover:text-red-500 print:hidden"
-          aria-label="Đóng phiếu xuất kho"
-        >
-          ✕
-        </button>
+        <div className="absolute right-3 top-3 flex items-center gap-1 print:hidden">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-blue-600"
+            aria-label="In phiếu xuất kho"
+            title="In phiếu"
+          >
+            <Printer size={18} />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg px-2 py-1 text-xl text-slate-400 hover:bg-slate-100 hover:text-red-500"
+            aria-label="Đóng phiếu xuất kho"
+          >
+            ✕
+          </button>
+        </div>
 
         <div className="text-center">
           <p className="text-[10px] font-semibold uppercase">Cộng hòa xã hội chủ nghĩa Việt Nam</p>
@@ -79,11 +98,17 @@ export default function TransferReceipt({ transfer, onClose }: TransferReceiptPr
           <p><strong>Người lập:</strong> {transfer.fromUsername || "-"}</p>
         </div>
 
+        {rejectionReason && (
+          <div className="mt-3 space-y-1 rounded border border-red-300 bg-red-50 p-2 text-[10px] text-red-900">
+            <p><strong>Lý do từ chối:</strong> {rejectionReason}</p>
+          </div>
+        )}
+
         <table className="mt-4 w-full border-collapse border border-slate-800 text-[9px]">
           <thead>
             <tr>
               <th className="border border-slate-800 px-1 py-2 text-center">STT</th>
-              <th className="border border-slate-800 px-1 py-2 text-left">Tên sản phẩm</th>
+              <th className="border border-slate-800 px-1 py-2 text-left">Tên Khí tài</th>
               <th className="border border-slate-800 px-1 py-2 text-left">Số hiệu / Lô</th>
               <th className="border border-slate-800 px-1 py-2 text-left">ĐVT</th>
               <th className="border border-slate-800 px-1 py-2 text-left">Phân cấp</th>
@@ -102,7 +127,7 @@ export default function TransferReceipt({ transfer, onClose }: TransferReceiptPr
                   ? `Lô ${item.ammunition.batch}`
                   : "-";
               const classification =
-                item.product?.category?.name || item.product?.classification || "-";
+                item.product?.classification || item.product?.category?.name || "-";
               return (
                 <tr key={item.id}>
                   <td className="border border-slate-800 px-1 py-3 text-center align-top">{index + 1}</td>

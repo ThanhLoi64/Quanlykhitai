@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -49,6 +50,18 @@ export class AdminController {
     return this.accounts.listTenants();
   }
 
+  @Patch('tenants/:id/hierarchy')
+  updateTenantHierarchy(
+    @Req() request: any,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    if (!body || !('parentId' in body)) {
+      throw new BadRequestException('Thiếu thông tin đơn vị cha');
+    }
+    return this.accounts.updateTenantHierarchy(request.user, this.parseId(id), body.parentId);
+  }
+
   @Get('accounts/:id/login-history')
   loginHistory(@Param('id') id: string) {
     return this.accounts.getLoginHistory(this.parseId(id));
@@ -80,6 +93,20 @@ export class AdminController {
   @Post('accounts/:id/revoke-sessions')
   revokeSessions(@Req() request: any, @Param('id') id: string) {
     return this.accounts.revokeSessions(request.user, this.parseId(id));
+  }
+
+  @Delete('accounts/:id/data')
+  clearTenantData(
+    @Req() request: any,
+    @Param('id') id: string,
+    @Body() body: { confirmationText?: unknown; password?: unknown },
+  ) {
+    return this.accounts.clearTenantData(
+      request.user,
+      this.parseId(id),
+      body?.confirmationText,
+      body?.password,
+    );
   }
 
   @Get('dashboard')

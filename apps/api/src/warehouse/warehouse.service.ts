@@ -7,12 +7,32 @@ import { UpdateWarehouseDto } from "./dto/update-warehouse.dto";
 export class WarehouseService {
   constructor(private prisma: PrismaService) {}
 
-  findAll() {
-    return this.prisma.warehouse.findMany({
+  async findAll() {
+    const warehouses = await this.prisma.warehouse.findMany({
       orderBy: {
         id: "desc",
       },
     });
+
+    const inventoryCounts = await this.prisma.productDetail.groupBy({
+      by: ["warehouseId"],
+      where: {
+        warehouseId: { not: null },
+        status: "IN_STOCK",
+      },
+      _count: { _all: true },
+    });
+
+    const quantityByWarehouse = new Map(
+      inventoryCounts
+        .filter((item) => item.warehouseId !== null)
+        .map((item) => [item.warehouseId as number, item._count._all]),
+    );
+
+    return warehouses.map((warehouse) => ({
+      ...warehouse,
+      quantity: quantityByWarehouse.get(warehouse.id) || 0,
+    }));
   }
 
   create(dto: CreateWarehouseDto) {

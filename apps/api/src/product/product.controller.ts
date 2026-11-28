@@ -18,6 +18,7 @@ import { ProductService } from './product.service';
 import { LogService } from '../log/log.service';
 
 import { CreateProductDto } from './dto/create-product.dto';
+import { TransferProductsDto } from './dto/transfer-products.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 
 
@@ -51,6 +52,28 @@ findAll(){
 
 return this.productService.findAll();
 
+}
+
+@Get('transfer/options')
+@UseGuards(JwtAuthGuard, RolesGuard)
+transferOptions(){
+  return this.productService.transferOptions();
+}
+
+@Post('transfer')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('SYSADMIN', 'ADMIN', 'STAFF', 'USER')
+async transfer(
+  @Req() req:any,
+  @Body() dto:TransferProductsDto,
+){
+  const result = await this.productService.transferProducts(dto);
+  await this.logService.create(req.user, 'Chuyển Khí tài sang đơn vị khác', {
+    toUserId: dto.toUserId,
+    productIds: dto.productIds,
+    products: result.created.map((product) => product.name),
+  });
+  return result;
 }
 
 

@@ -140,6 +140,7 @@ export default function Warehouse() {
     stt: index + 1,
     name: warehouse.name,
     description: warehouse.description || "-",
+    quantity: warehouse.quantity ?? 0,
     raw: warehouse,
   }));
 
@@ -147,6 +148,12 @@ export default function Warehouse() {
     { field: "stt", headerName: "STT", width: 80 },
     { field: "name", headerName: "Tên đầu mối", flex: 1, minWidth: 180 },
     { field: "description", headerName: "Mô tả", flex: 1, minWidth: 220 },
+    {
+      field: "quantity",
+      headerName: "Số lượng khí tài/vũ khí hiện tại",
+      width: 220,
+      type: "number",
+    },
     {
       field: "action",
       headerName: "Thao tác",
