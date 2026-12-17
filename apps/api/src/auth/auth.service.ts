@@ -1,8 +1,10 @@
 import {
+  BadGatewayException,
   BadRequestException,
   HttpException,
   HttpStatus,
   Injectable,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -42,6 +44,97 @@ constructor(
   private prisma: PrismaService,
   private jwtService: JwtService,
 ) {
+}
+
+async getProfile(userId: number) {
+  const user = await this.prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      username: true,
+      fullName: true,
+      avatarUrl: true,
+      role: true,
+      tenantId: true,
+      mustChangePassword: true,
+    },
+  });
+  if (!user) throw new UnauthorizedException('Tài khoản không tồn tại');
+  return user;
+}
+
+async updateProfile(
+  userId: number,
+  body: { fullName?: string; removeAvatar?: string },
+  avatar?: any,
+) {
+  const fullName = body.fullName?.trim();
+  if (!fullName) throw new BadRequestException('Vui lòng nhập tên hiển thị');
+  if (fullName.length > 150) {
+    throw new BadRequestException('Tên hiển thị không được vượt quá 150 ký tự');
+  }
+
+  const existing = await this.prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true },
+  });
+  if (!existing) throw new UnauthorizedException('Tài khoản không tồn tại');
+
+  const uploadedAvatar = avatar ? await this.uploadProfileAvatar(userId, avatar) : undefined;
+  const updated = await this.prisma.user.update({
+    where: { id: userId },
+    data: {
+      fullName,
+      ...(uploadedAvatar
+        ? { avatarUrl: uploadedAvatar }
+        : body.removeAvatar === 'true'
+          ? { avatarUrl: null }
+          : {}),
+    },
+    select: {
+      id: true,
+      username: true,
+      fullName: true,
+      avatarUrl: true,
+      role: true,
+      tenantId: true,
+      mustChangePassword: true,
+    },
+  });
+  return updated;
+}
+
+private async uploadProfileAvatar(userId: number, avatar: any): Promise<string> {
+  const privateKey = process.env.IMAGEKIT_PRIVATE_KEY?.trim();
+  if (!privateKey) {
+    throw new ServiceUnavailableException(
+      'Chưa cấu hình IMAGEKIT_PRIVATE_KEY nên không thể tải ảnh đại diện lên.',
+    );
+  }
+
+  const form = new FormData();
+  form.append('file', new Blob([avatar.buffer], { type: avatar.mimetype }), avatar.originalname);
+  form.append('fileName', `profile-${userId}-${Date.now()}`);
+  form.append('folder', '/quan-ly-khi-tai/profiles');
+
+  try {
+    const response = await fetch('https://upload.imagekit.io/api/v1/files/upload', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${privateKey}:`).toString('base64')}`,
+      },
+      body: form,
+    });
+    if (!response.ok) {
+      throw new BadGatewayException('ImageKit từ chối tải ảnh đại diện lên.');
+    }
+    const result = await response.json() as { url: string };
+    if (!result.url) throw new BadGatewayException('ImageKit không trả về đường dẫn ảnh.');
+    return result.url;
+  } catch (error) {
+    if (error instanceof BadGatewayException) throw error;
+    throw new BadGatewayException('Không kết nối được ImageKit để tải ảnh đại diện lên.');
+  }
 }
 
 private async recordLoginEvent(
@@ -144,6 +237,7 @@ async login(
       id: user.id,
       username: user.username,
       fullName: user.fullName,
+      avatarUrl: user.avatarUrl,
       role: user.role,
       tenantId: user.tenantId,
       mustChangePassword: user.mustChangePassword,
@@ -202,6 +296,7 @@ async getChildWeaponSummary(user: { tenantId: number; role: string }) {
       const tenant = tenants.find((item) => item.id === tenantId)!;
       return {
         tenantId,
+        parentId: tenant.parentId,
         tenantName: tenant.name,
         accounts: childUsers.filter((item) => item.tenantId === tenantId),
         totalWeapons: products
@@ -363,6 +458,7 @@ async changePassword(
         id: user.id,
         username: user.username,
         fullName: user.fullName,
+        avatarUrl: user.avatarUrl,
         role: user.role,
         tenantId: user.tenantId,
         mustChangePassword: false,
