@@ -10,8 +10,8 @@ export class CreateTransferDto {
   @ApiPropertyOptional({ example: 100 })
   quantity?: number;
 
-  @ApiProperty({ example: 5 })
-  toWarehouseId!: number;
+  @ApiPropertyOptional({ example: 5 })
+  toWarehouseId?: number;
 
   @ApiProperty({ example: 20 })
   toUserId!: number;
@@ -28,12 +28,17 @@ export class CreateTransferBatchDto {
     quantity?: number;
   }>;
 
-  @ApiProperty({ example: 5 })
-  toWarehouseId!: number;
+  @ApiPropertyOptional({ example: 5 })
+  toWarehouseId?: number;
 
   @ApiProperty({ example: 20 })
   toUserId!: number;
 
   @ApiPropertyOptional({ example: 2 })
   approvalUserId?: number;
+}
+
+export class MoveInventoryWarehouseDto {
+  productDetailIds!: number[];
+  warehouseId!: number;
 }

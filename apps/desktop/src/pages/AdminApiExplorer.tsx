@@ -28,7 +28,7 @@ export default function AdminApiExplorer() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">API Explorer</h1>
           <p className="mt-1 max-w-3xl text-sm text-slate-600">
-            Tra cứu và gọi API qua Swagger. Các thao tác ghi hoặc xóa sẽ tác động
+            Tìm kiếm và gọi API qua Swagger. Các thao tác ghi hoặc xóa sẽ tác động
             trực tiếp lên dữ liệu thật; hãy kiểm tra endpoint và nội dung gửi trước
             khi thực hiện.
           </p>

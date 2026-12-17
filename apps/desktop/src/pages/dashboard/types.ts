@@ -76,11 +76,14 @@ export type ChildSummary = {
 
 export type AmmunitionItem = {
   id: number;
+  productId?: number;
   quantity: number;
   unit?: string | null;
   batch?: string | null;
+  manufacturer?: string | null;
   productionYear?: number | null;
   product?: {
+    id?: number;
     name?: string | null;
     category?: { name?: string | null } | null;
   } | null;

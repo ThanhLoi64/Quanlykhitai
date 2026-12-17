@@ -1,12 +1,52 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import api from "../api/api";
 import { toast } from "sonner";
 import { DataGrid } from "@mui/x-data-grid";
 import type { GridColDef, GridPaginationModel } from "@mui/x-data-grid";
-import { Box, Button, Chip } from "@mui/material";
-import { Add, Delete, Edit } from "@mui/icons-material";
+import {
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+} from "@mui/material";
+import { Add, Delete, Edit, SwapHoriz } from "@mui/icons-material";
 import * as XLSX from "xlsx";
 import { downloadInventoryTemplate } from "../utils/excelTemplates";
+import {
+  productOriginKey,
+  productTypeKey,
+  productVariantLabel,
+} from "../utils/productVariantLabel";
+
+const russianAlphabet = [
+  "А", "Б", "В", "Г", "Д", "Е", "Ё", "Ж", "З", "И", "Й",
+  "К", "Л", "М", "Н", "О", "П", "Р", "С", "Т", "У", "Ф",
+  "Х", "Ц", "Ч", "Ш", "Щ", "Ъ", "Ы", "Ь", "Э", "Ю", "Я",
+];
+
+type MoveInventoryItem = {
+  id: number;
+  productId: number;
+  status: string;
+  serialNumber?: string | null;
+  warehouseId?: number | null;
+  product?: {
+    name?: string | null;
+    classification?: string | null;
+    origin?: string | null;
+  } | null;
+  warehouse?: { id?: number | null; name?: string | null } | null;
+};
 
 function formatImportOrderSignedDate(value: unknown): string | null {
   if (value === undefined || value === null || value === "") return null;
@@ -37,6 +77,16 @@ function displayDate(value?: string | null) {
     : date;
 }
 
+function variantOptionLabel(
+  product: { id: number; classification?: string | null },
+  classCounts: Map<string, number>,
+) {
+  const classification = product.classification?.trim() || "Chưa phân cấp";
+  return (classCounts.get(product.classification?.trim() || "") || 0) > 1
+    ? `${classification} (Mã ${product.id})`
+    : classification;
+}
+
 export default function Inventory() {
   const [products, setProducts] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
@@ -55,14 +105,28 @@ export default function Inventory() {
     "all",
   );
   const [productId, setProductId] = useState("");
+  const [productTypeSelection, setProductTypeSelection] = useState("");
+  const [productOriginSelection, setProductOriginSelection] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [serialInput, setSerialInput] = useState("");
   const [serialNumbers, setSerialNumbers] = useState<string[]>([]);
+  const [russianKeyboardOpen, setRussianKeyboardOpen] = useState(false);
   const [importOrder, setImportOrder] = useState("");
   const [importOrderSignedDate, setImportOrderSignedDate] = useState("");
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
+  const [moveModalOpen, setMoveModalOpen] = useState(false);
+  const [moveInventoryItems, setMoveInventoryItems] = useState<MoveInventoryItem[]>([]);
+  const [moveProductId, setMoveProductId] = useState("");
+  const [moveProductTypeSelection, setMoveProductTypeSelection] = useState("");
+  const [moveProductOriginSelection, setMoveProductOriginSelection] = useState("");
+  const [targetWarehouseId, setTargetWarehouseId] = useState("");
+  const [selectedMoveIds, setSelectedMoveIds] = useState<number[]>([]);
+  const [moveLoading, setMoveLoading] = useState(false);
+  const [moveSaving, setMoveSaving] = useState(false);
+  const [moveLoadError, setMoveLoadError] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const serialInputRef = useRef<HTMLInputElement>(null);
   const [openImportMenu, setOpenImportMenu] = useState(false);
   const [filters] = useState({
     productId: "",
@@ -73,6 +137,72 @@ export default function Inventory() {
     status: "",
     warehouseId: "",
   });
+
+  const productTypes = useMemo(() => {
+    const types = new Map<
+      string,
+      { key: string; name: string; categoryName?: string }
+    >();
+    for (const product of products) {
+      const key = productTypeKey(product);
+      if (!types.has(key)) {
+        types.set(key, {
+          key,
+          name: product.name,
+          categoryName: product.category?.name,
+        });
+      }
+    }
+    return [...types.values()];
+  }, [products]);
+
+  const intakeTypeProducts = products.filter(
+    (product) => productTypeKey(product) === productTypeSelection,
+  );
+  const intakeOrigins = [
+    ...new Map(
+      intakeTypeProducts.map((product) => [
+        productOriginKey(product.origin),
+        product.origin?.trim() || null,
+      ] as const),
+    ),
+  ];
+  const intakeVariants = intakeTypeProducts.filter(
+    (product) =>
+      productOriginKey(product.origin) === productOriginSelection,
+  );
+  const intakeVariantClassCounts = new Map<string, number>();
+  for (const product of intakeVariants) {
+    const classification = product.classification?.trim() || "";
+    intakeVariantClassCounts.set(
+      classification,
+      (intakeVariantClassCounts.get(classification) || 0) + 1,
+    );
+  }
+
+  const moveTypeProducts = products.filter(
+    (product) => productTypeKey(product) === moveProductTypeSelection,
+  );
+  const moveOrigins = [
+    ...new Map(
+      moveTypeProducts.map((product) => [
+        productOriginKey(product.origin),
+        product.origin?.trim() || null,
+      ] as const),
+    ),
+  ];
+  const moveVariants = moveTypeProducts.filter(
+    (product) =>
+      productOriginKey(product.origin) === moveProductOriginSelection,
+  );
+  const moveVariantClassCounts = new Map<string, number>();
+  for (const product of moveVariants) {
+    const classification = product.classification?.trim() || "";
+    moveVariantClassCounts.set(
+      classification,
+      (moveVariantClassCounts.get(classification) || 0) + 1,
+    );
+  }
   const columns: GridColDef[] = [
     // {
     //   field: "id",
@@ -87,7 +217,20 @@ export default function Inventory() {
     {
       field: "product",
       headerName: "Loại khí tài",
-      flex: 1,
+      minWidth: 180,
+      flex: 1.4,
+    },
+    {
+      field: "classification",
+      headerName: "Phân cấp",
+      minWidth: 110,
+      flex: 0.7,
+    },
+    {
+      field: "origin",
+      headerName: "Xuất xứ",
+      minWidth: 130,
+      flex: 0.8,
     },
     {
       field: "serialNumber",
@@ -264,9 +407,12 @@ export default function Inventory() {
       toast.success("Nhập kho thành công");
 
       setProductId("");
+      setProductTypeSelection("");
+      setProductOriginSelection("");
       setQuantity("1");
       setSerialInput("");
       setSerialNumbers([]);
+      setRussianKeyboardOpen(false);
       setImportOrder("");
       setImportOrderSignedDate("");
 
@@ -280,7 +426,10 @@ export default function Inventory() {
 
   function openCreateModal() {
     setEditId(null);
+    setRussianKeyboardOpen(false);
     setProductId("");
+    setProductTypeSelection("");
+    setProductOriginSelection("");
     setWarehouseId("");
     setQuantity("1");
     setSerialInput("");
@@ -292,7 +441,17 @@ export default function Inventory() {
 
   function openEditModal(item: any) {
     setEditId(item.id);
-    setProductId(String(item.productId || item.product?.id || ""));
+    setRussianKeyboardOpen(false);
+    const currentProduct = item.product;
+    setProductId(String(item.productId || currentProduct?.id || ""));
+    setProductTypeSelection(
+      currentProduct ? productTypeKey(currentProduct) : "",
+    );
+    setProductOriginSelection(
+      currentProduct
+        ? productOriginKey(currentProduct.origin)
+        : "",
+    );
     setWarehouseId(String(item.warehouseId || item.warehouse?.id || ""));
     setQuantity("1");
     setSerialInput(item.serialNumber || "");
@@ -330,6 +489,8 @@ export default function Inventory() {
 
       setEditId(null);
       setProductId("");
+      setProductTypeSelection("");
+      setProductOriginSelection("");
       setWarehouseId("");
       setQuantity("1");
       setSerialInput("");
@@ -365,6 +526,23 @@ export default function Inventory() {
     setSerialNumbers((current) => [...current, serial]);
     setSerialInput("");
   }
+
+  function insertRussianCharacter(character: string) {
+    const input = serialInputRef.current;
+    const start = input?.selectionStart ?? serialInput.length;
+    const end = input?.selectionEnd ?? start;
+    const nextValue =
+      serialInput.slice(0, start) + character + serialInput.slice(end);
+
+    setSerialInput(nextValue);
+    if (editId) setSerialNumbers([nextValue]);
+
+    requestAnimationFrame(() => {
+      input?.focus();
+      input?.setSelectionRange(start + character.length, start + character.length);
+    });
+  }
+
   async function handleImport(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
 
@@ -377,28 +555,81 @@ export default function Inventory() {
 
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
 
-      const rawRows: any[] = XLSX.utils.sheet_to_json(sheet);
+      const rawRows: Record<string, unknown>[] = XLSX.utils.sheet_to_json(sheet, {
+        defval: "",
+        raw: true,
+      });
+      const normalizeHeader = (header: string) =>
+        header
+          .trim()
+          .toLocaleLowerCase("vi")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/g, "d")
+          .replace(/[^a-z0-9]/g, "");
+      const readCell = (row: Record<string, unknown>, ...headers: string[]) => {
+        const valuesByHeader = new Map(
+          Object.entries(row).map(([header, value]) => [
+            normalizeHeader(header),
+            value,
+          ]),
+        );
+        for (const header of headers) {
+          const value = valuesByHeader.get(normalizeHeader(header));
+          if (value !== undefined && value !== null && String(value).trim()) {
+            return value;
+          }
+        }
+        return "";
+      };
+      const rows = rawRows
+        .filter((row) => Object.values(row).some((value) => String(value).trim()))
+        .map((row) => ({
+          productName: String(readCell(row, "Loại khí tài", "Tên khí tài")).trim(),
+          serialNumber: String(readCell(row, "Số hiệu", "Serial", "Serial Number")).trim(),
+          importOrder: String(readCell(row, "Lệnh nhập kho", "Lệnh nhập")).trim(),
+          importOrderSignedDate: formatImportOrderSignedDate(
+            readCell(row, "Ngày ký lệnh nhập", "Ngày ký"),
+          ),
+          accessory: String(readCell(row, "Phụ tùng", "Phụ kiện")).trim(),
+          equipment: String(readCell(row, "Trang cụ", "Trang bị kèm theo")).trim(),
+          militaryEquipment: String(readCell(row, "Quân cụ", "Quân trang")).trim(),
+          warehouseName: String(readCell(row, "Đầu mối", "Kho", "Tên kho")).trim(),
+          status: String(readCell(row, "Trạng thái")).trim(),
+        }));
 
-      // Nếu file excel dùng tiêu đề tiếng Việt
-      const rows = rawRows.map((r) => ({
-        productName: r["Loại khí tài"],
-        serialNumber: r["Số hiệu"],
-        importOrder: r["Lệnh nhập kho"],
-        importOrderSignedDate: formatImportOrderSignedDate(r["Ngày ký lệnh nhập"]),
-        accessory: r["Phụ tùng"],
-        equipment: r["Trang cụ"],
-        militaryEquipment: r["Quân cụ"],
-        warehouseName: r["Đầu mối"],
-      }));
+      if (rows.length === 0) {
+        toast.error("File Excel không có dòng dữ liệu để nhập");
+        e.target.value = "";
+        return;
+      }
 
-      await api.post("/inventory/import", rows);
+      const response = await api.post("/inventory/import", rows);
+      const { created, failures } = response.data as {
+        created: unknown[];
+        failures: Array<{ row: number; message: string }>;
+      };
 
-      toast.success("Import thành công");
-
-      refreshItems();
-    } catch (err) {
+      if (created.length > 0) {
+        toast.success(`Đã nhập ${created.length}/${rows.length} khí tài`);
+        refreshItems();
+      }
+      if (failures.length > 0) {
+        const summary = failures
+          .slice(0, 3)
+          .map((failure) => `Dòng ${failure.row}: ${failure.message}`)
+          .join("; ");
+        toast.error(
+          created.length === 0
+            ? `Không nhập được dữ liệu. ${summary}`
+            : `${failures.length} dòng chưa nhập được. ${summary}`,
+        );
+      }
+    } catch (err: any) {
       console.error(err);
-      toast.error("Import thất bại");
+      toast.error(
+        err.response?.data?.message || "Không thể đọc hoặc nhập file Excel",
+      );
     }
 
     e.target.value = "";
@@ -406,13 +637,85 @@ export default function Inventory() {
   async function downloadTemplate() {
     try {
       await downloadInventoryTemplate({
-        productNames: products.map((product) => product.name).filter(Boolean),
+        productNames: products.map(productVariantLabel),
         warehouseNames: warehouses.map((warehouse) => warehouse.name).filter(Boolean),
       });
     } catch {
       toast.error("Không thể tạo file mẫu nhập kho");
     }
   }
+  async function openMoveWarehouseModal() {
+    setMoveModalOpen(true);
+    setMoveLoading(true);
+    setMoveLoadError(false);
+    setMoveProductId("");
+    setMoveProductTypeSelection("");
+    setMoveProductOriginSelection("");
+    setTargetWarehouseId("");
+    setSelectedMoveIds([]);
+
+    try {
+      const { data } = await api.get<MoveInventoryItem[]>("/inventory");
+      setMoveInventoryItems(data);
+    } catch {
+      setMoveLoadError(true);
+      toast.error("Không tải được danh sách khí tài để chuyển đầu mối");
+    } finally {
+      setMoveLoading(false);
+    }
+  }
+
+  const moveCandidates = moveInventoryItems.filter(
+    (item) =>
+      item.productId === Number(moveProductId) && item.status === "IN_STOCK",
+  );
+  const selectableMoveItems = moveCandidates.filter(
+    (item) =>
+      !targetWarehouseId ||
+      (item.warehouseId ?? item.warehouse?.id) !== Number(targetWarehouseId),
+  );
+  const allMoveItemsSelected =
+    selectableMoveItems.length > 0 &&
+    selectableMoveItems.every((item) => selectedMoveIds.includes(item.id));
+
+  function toggleAllMoveItems(checked: boolean) {
+    setSelectedMoveIds((current) => {
+      const candidateIds = new Set(selectableMoveItems.map((item) => item.id));
+      const remainingIds = current.filter((id) => !candidateIds.has(id));
+      return checked
+        ? [...remainingIds, ...selectableMoveItems.map((item) => item.id)]
+        : remainingIds;
+    });
+  }
+
+  async function moveSelectedItems() {
+    if (!moveProductId || !targetWarehouseId || selectedMoveIds.length === 0) {
+      toast.error("Vui lòng chọn loại khí tài, đầu mối nhận và khí tài cần chuyển");
+      return;
+    }
+
+    setMoveSaving(true);
+    try {
+      const { data } = await api.patch<{ movedCount: number }>(
+        "/inventory/move-warehouse",
+        {
+          productDetailIds: selectedMoveIds,
+          warehouseId: Number(targetWarehouseId),
+        },
+      );
+      toast.success(`Đã chuyển ${data.movedCount} khí tài sang đầu mối mới`);
+      setMoveModalOpen(false);
+      setSelectedMoveIds([]);
+      refreshItems();
+    } catch (error: any) {
+      toast.error(
+        error.response?.data?.message || "Không thể chuyển khí tài sang đầu mối mới",
+      );
+    } finally {
+      setMoveSaving(false);
+    }
+  }
+
   const filteredItems = items.filter((item) => {
     return (
       (!filters.productId || item.productId === Number(filters.productId)) &&
@@ -429,7 +732,9 @@ export default function Inventory() {
   const rows = filteredItems.map((i, index) => ({
     id: i.id,
     stt: paginationModel.page * paginationModel.pageSize + index + 1,
-    product: i.product?.name,
+    product: i.product?.name || "-",
+    classification: i.product?.classification || "-",
+    origin: i.product?.origin || "-",
     serialNumber: i.serialNumber,
     importOrder: i.importOrder || "-",
     importOrderSignedDate: displayDate(i.importOrderSignedDate),
@@ -499,6 +804,14 @@ export default function Inventory() {
               onChange={handleImport}
             />
           </div>
+
+          <Button
+            variant="outlined"
+            startIcon={<SwapHoriz />}
+            onClick={openMoveWarehouseModal}
+          >
+            Chuyển đầu mối
+          </Button>
 
           <button
             onClick={openCreateModal}
@@ -615,6 +928,210 @@ export default function Inventory() {
           />
         </Box>
       </div>
+      <Dialog
+        open={moveModalOpen}
+        onClose={() => !moveSaving && setMoveModalOpen(false)}
+        fullWidth
+        maxWidth="lg"
+      >
+        <DialogTitle>Chuyển đầu mối khí tài</DialogTitle>
+        <DialogContent dividers>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div>
+              <label htmlFor="move-product-type">Loại súng / khí tài</label>
+              <select
+                id="move-product-type"
+                className="mt-1 w-full rounded border p-2"
+                value={moveProductTypeSelection}
+                onChange={(event) => {
+                  setMoveProductTypeSelection(event.target.value);
+                  setMoveProductOriginSelection("");
+                  setMoveProductId("");
+                  setSelectedMoveIds([]);
+                }}
+              >
+                <option value="">Chọn loại súng / khí tài</option>
+                {productTypes.map((productType) => (
+                  <option key={productType.key} value={productType.key}>
+                    {productType.name}
+                    {productType.categoryName
+                      ? ` (${productType.categoryName})`
+                      : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="move-product-origin">Xuất xứ</label>
+              <select
+                id="move-product-origin"
+                className="mt-1 w-full rounded border p-2"
+                value={moveProductOriginSelection}
+                disabled={!moveProductTypeSelection}
+                onChange={(event) => {
+                  setMoveProductOriginSelection(event.target.value);
+                  setMoveProductId("");
+                  setSelectedMoveIds([]);
+                }}
+              >
+                <option value="">Chọn xuất xứ</option>
+                {moveOrigins.map(([originKey, origin]) => (
+                  <option key={originKey} value={originKey}>
+                    {origin || "Không rõ xuất xứ"}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="move-product-variant">Biến thể / phân cấp</label>
+              <select
+                id="move-product-variant"
+                className="mt-1 w-full rounded border p-2"
+                value={moveProductId}
+                disabled={!moveProductOriginSelection}
+                onChange={(event) => {
+                  setMoveProductId(event.target.value);
+                  setSelectedMoveIds([]);
+                }}
+              >
+                <option value="">Chọn biến thể</option>
+                {moveVariants.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {variantOptionLabel(product, moveVariantClassCounts)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="move-warehouse">Đầu mối nhận</label>
+              <select
+                id="move-warehouse"
+                className="mt-1 w-full rounded border p-2"
+                value={targetWarehouseId}
+                onChange={(event) => {
+                  setTargetWarehouseId(event.target.value);
+                  setSelectedMoveIds([]);
+                }}
+              >
+                <option value="">Chọn đầu mối nhận</option>
+                {warehouses.map((warehouse) => (
+                  <option key={warehouse.id} value={warehouse.id}>
+                    {warehouse.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="mt-5">
+            <p className="mb-2 font-semibold">Chọn khí tài muốn chuyển</p>
+            {moveLoading ? (
+              <p className="py-8 text-center text-slate-500">
+                Đang tải danh sách khí tài...
+              </p>
+            ) : moveLoadError ? (
+              <p className="py-8 text-center text-rose-600">
+                Không tải được danh sách khí tài.
+              </p>
+            ) : !moveProductId ? (
+              <p className="py-8 text-center text-slate-500">
+                Vui lòng chọn loại khí tài trước.
+              </p>
+            ) : moveCandidates.length === 0 ? (
+              <p className="py-8 text-center text-slate-500">
+                Loại khí tài này hiện không có trong kho.
+              </p>
+            ) : (
+              <TableContainer className="max-h-96 rounded border">
+                <Table stickyHeader size="small" aria-label="Danh sách khí tài cần chuyển">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell padding="checkbox">
+                        <Checkbox
+                          checked={allMoveItemsSelected}
+                          indeterminate={
+                            selectedMoveIds.some((id) =>
+                              selectableMoveItems.some((item) => item.id === id),
+                            ) && !allMoveItemsSelected
+                          }
+                          disabled={selectableMoveItems.length === 0}
+                          onChange={(event) =>
+                            toggleAllMoveItems(event.target.checked)
+                          }
+                          aria-label="Chọn tất cả khí tài"
+                        />
+                      </TableCell>
+                      <TableCell>Loại khí tài</TableCell>
+                      <TableCell>Phân cấp</TableCell>
+                      <TableCell>Xuất xứ</TableCell>
+                      <TableCell>Số hiệu</TableCell>
+                      <TableCell>Đầu mối hiện tại</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {moveCandidates.map((item) => {
+                      const currentWarehouseId =
+                        item.warehouseId ?? item.warehouse?.id;
+                      const alreadyAtDestination =
+                        Boolean(targetWarehouseId) &&
+                        currentWarehouseId === Number(targetWarehouseId);
+                      return (
+                        <TableRow key={item.id} hover>
+                          <TableCell padding="checkbox">
+                            <Checkbox
+                              checked={selectedMoveIds.includes(item.id)}
+                              disabled={alreadyAtDestination}
+                              onChange={(event) =>
+                                setSelectedMoveIds((current) =>
+                                  event.target.checked
+                                    ? [...current, item.id]
+                                    : current.filter((id) => id !== item.id),
+                                )
+                              }
+                              aria-label={`Chọn khí tài ${item.serialNumber || item.id}`}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            {item.product?.name || "-"}
+                          </TableCell>
+                          <TableCell>{item.product?.classification || "-"}</TableCell>
+                          <TableCell>{item.product?.origin || "-"}</TableCell>
+                          <TableCell>{item.serialNumber || "-"}</TableCell>
+                          <TableCell>{item.warehouse?.name || "Chưa phân đầu mối"}</TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </div>
+          <p className="mt-2 text-sm text-slate-500">
+            Đã chọn {selectedMoveIds.length} khí tài.
+          </p>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => setMoveModalOpen(false)}
+            disabled={moveSaving}
+          >
+            Hủy
+          </Button>
+          <Button
+            variant="contained"
+            onClick={moveSelectedItems}
+            disabled={
+              moveSaving ||
+              moveLoading ||
+              !moveProductId ||
+              !targetWarehouseId ||
+              selectedMoveIds.length === 0
+            }
+          >
+            {moveSaving ? "Đang chuyển..." : "Chuyển đầu mối"}
+          </Button>
+        </DialogActions>
+      </Dialog>
       {open && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-3xl p-6 relative">
@@ -633,18 +1150,85 @@ export default function Inventory() {
 
             <div className="grid md:grid-cols-2 gap-4">
               <div>
-                <label>Loại khí tài</label>
+                <label>Lệnh nhập kho</label>
 
+                <input
+                  className="w-full border rounded p-2 mt-1"
+                  value={importOrder}
+                  onChange={(e) => setImportOrder(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label>Ngày ký lệnh nhập</label>
+                <input
+                  type="date"
+                  className="mt-1 w-full rounded border p-2"
+                  value={importOrderSignedDate}
+                  onChange={(e) => setImportOrderSignedDate(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="intake-product-type">
+                  Loại súng / khí tài
+                </label>
                 <select
+                  id="intake-product-type"
+                  className="w-full border rounded p-2 mt-1"
+                  value={productTypeSelection}
+                  onChange={(event) => {
+                    setProductTypeSelection(event.target.value);
+                    setProductOriginSelection("");
+                    setProductId("");
+                  }}
+                >
+                  <option value="">Chọn loại súng / khí tài</option>
+                  {productTypes.map((productType) => (
+                    <option key={productType.key} value={productType.key}>
+                      {productType.name}
+                      {productType.categoryName
+                        ? ` (${productType.categoryName})`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="intake-product-origin">Xuất xứ</label>
+                <select
+                  id="intake-product-origin"
+                  className="w-full border rounded p-2 mt-1"
+                  value={productOriginSelection}
+                  disabled={!productTypeSelection}
+                  onChange={(event) => {
+                    setProductOriginSelection(event.target.value);
+                    setProductId("");
+                  }}
+                >
+                  <option value="">Chọn xuất xứ</option>
+                  {intakeOrigins.map(([originKey, origin]) => (
+                    <option key={originKey} value={originKey}>
+                      {origin || "Không rõ xuất xứ"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="intake-product-variant">
+                  Biến thể / phân cấp
+                </label>
+                <select
+                  id="intake-product-variant"
                   className="w-full border rounded p-2 mt-1"
                   value={productId}
-                  onChange={(e) => setProductId(e.target.value)}
+                  disabled={!productOriginSelection}
+                  onChange={(event) => setProductId(event.target.value)}
                 >
-                  <option value="">Chọn</option>
-
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
+                  <option value="">Chọn biến thể</option>
+                  {intakeVariants.map((product) => (
+                    <option key={product.id} value={product.id}>
+                      {variantOptionLabel(product, intakeVariantClassCounts)}
                     </option>
                   ))}
                 </select>
@@ -670,8 +1254,9 @@ export default function Inventory() {
               <div className={!editId ? "md:col-span-2" : ""}>
                 <label>Số hiệu</label>
 
-                <div className="mt-1 flex gap-2">
+                <div className="relative mt-1 flex gap-2">
                   <input
+                    ref={serialInputRef}
                     className="min-w-0 flex-1 border rounded p-2"
                     placeholder="Nhập số hiệu"
                     value={serialInput}
@@ -696,6 +1281,59 @@ export default function Inventory() {
                       Thêm
                     </button>
                   )}
+                  <button
+                    type="button"
+                    aria-label="Mở bảng ký tự tiếng Nga"
+                    aria-expanded={russianKeyboardOpen}
+                    onClick={() =>
+                      setRussianKeyboardOpen((isOpen) => !isOpen)
+                    }
+                    className="rounded-lg border border-slate-300 px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    РУС
+                  </button>
+                  {russianKeyboardOpen && (
+                    <div
+                      role="dialog"
+                      aria-label="Bảng ký tự tiếng Nga"
+                      className="fixed right-4 top-1/2 z-[60] max-h-[calc(100vh-2rem)] w-80 max-w-[calc(100vw-2rem)] -translate-y-1/2 overflow-y-auto rounded-lg border border-slate-200 bg-white p-3 shadow-xl"
+                    >
+                      <p className="mb-2 text-xs font-semibold text-slate-500">
+                        Chữ hoa
+                      </p>
+                      <div className="grid grid-cols-6 gap-1">
+                        {russianAlphabet.map((character) => (
+                          <button
+                            key={character}
+                            type="button"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => insertRussianCharacter(character)}
+                            className="rounded border border-slate-200 py-1.5 font-semibold hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            {character}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="mb-2 mt-3 text-xs font-semibold text-slate-500">
+                        Chữ thường
+                      </p>
+                      <div className="grid grid-cols-6 gap-1">
+                        {russianAlphabet.map((character) => (
+                          <button
+                            key={character.toLowerCase()}
+                            type="button"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() =>
+                              insertRussianCharacter(character.toLowerCase())
+                            }
+                            className="rounded border border-slate-200 py-1.5 font-semibold hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            {character.toLowerCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {!editId && serialNumbers.length > 0 && (
@@ -717,27 +1355,7 @@ export default function Inventory() {
               </div>
 
               <div>
-                <label>Lệnh nhập kho</label>
-
-                <input
-                  className="w-full border rounded p-2 mt-1"
-                  value={importOrder}
-                  onChange={(e) => setImportOrder(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <label>Ngày ký lệnh nhập</label>
-                <input
-                  type="date"
-                  className="mt-1 w-full rounded border p-2"
-                  value={importOrderSignedDate}
-                  onChange={(e) => setImportOrderSignedDate(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <label>Đầu mối</label>
+                <label>Đơn vị</label>
                 <select
                   className="w-full border rounded p-2 mt-1"
                   value={warehouseId}

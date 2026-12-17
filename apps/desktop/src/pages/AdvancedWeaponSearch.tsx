@@ -9,6 +9,7 @@ import type { ProductDetailSearchResult } from "../types/ProductDetailSearchResu
 
 type SearchFilters = {
   type: string;
+  categoryId: string;
   product: string;
   serialNumber: string;
   batch: string;
@@ -28,6 +29,7 @@ type SearchFilters = {
 
 const initialFilters: SearchFilters = {
   type: "all",
+  categoryId: "",
   product: "",
   serialNumber: "",
   batch: "",
@@ -56,14 +58,18 @@ function statusLabel(status?: string) {
 export default function AdvancedWeaponSearch() {
   const [filters, setFilters] = useState(initialFilters);
   const [warehouses, setWarehouses] = useState<{ id: number; name: string }[]>([]);
+  const [categories, setCategories] = useState<{ id: number; name: string }[]>([]);
   const [results, setResults] = useState<ProductDetailSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
 
   useEffect(() => {
-    api.get("/warehouses")
-      .then((response) => setWarehouses(response.data))
-      .catch(() => toast.error("Không thể tải danh sách đầu mối"));
+    Promise.all([api.get("/warehouses"), api.get("/categories")])
+      .then(([warehouseResponse, categoryResponse]) => {
+        setWarehouses(warehouseResponse.data);
+        setCategories(categoryResponse.data);
+      })
+      .catch(() => toast.error("Không thể tải danh sách Tìm kiếm"));
   }, []);
 
   function updateFilter(field: keyof SearchFilters, value: string) {
@@ -76,7 +82,7 @@ export default function AdvancedWeaponSearch() {
       Object.entries(filters).filter(([key, value]) => value.trim() && !(key === "type" && value === "all")),
     );
     if (Object.keys(params).length === 0) {
-      toast.info("Vui lòng nhập hoặc chọn ít nhất một tiêu chí tra cứu");
+      toast.info("Vui lòng nhập hoặc chọn ít nhất một tiêu chí Tìm kiếm");
       return;
     }
 
@@ -86,7 +92,7 @@ export default function AdvancedWeaponSearch() {
       const response = await api.get("/product-details/search", { params });
       setResults(response.data);
     } catch {
-      toast.error("Không thể tra cứu dữ liệu khí tài");
+      toast.error("Không thể Tìm kiếm dữ liệu khí tài");
     } finally {
       setLoading(false);
     }
@@ -157,27 +163,28 @@ export default function AdvancedWeaponSearch() {
           className="inline-flex items-center gap-2 text-sm font-medium text-blue-700 hover:text-blue-900"
         >
           <ArrowLeft size={16} />
-          Quay lại tra cứu nhanh
+          Quay lại Tìm kiếm nhanh
         </Link>
-        <h1 className="mt-4 text-3xl font-bold text-slate-800">Tra cứu vũ khí - khí tài nâng cao</h1>
+        <h1 className="mt-4 text-3xl font-bold text-slate-800">Tìm kiếm vũ khí - khí tài nâng cao</h1>
         <p className="mt-2 text-slate-500">
-          Kết hợp nhiều tiêu chí để thu hẹp kết quả tra cứu.
+          Kết hợp nhiều tiêu chí để thu hẹp kết quả Tìm kiếm.
         </p>
       </header>
 
       <form onSubmit={search} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="mb-5 flex items-center gap-2">
           <SlidersHorizontal className="text-blue-700" size={20} />
-          <h2 className="font-bold text-slate-800">Thông tin tra cứu</h2>
+          <h2 className="font-bold text-slate-800">Thông tin Tìm kiếm</h2>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <label>
-            <span className={labelClassName}>Loại cần tra cứu</span>
-            <select className={inputClassName} value={filters.type} onChange={(event) => updateFilter("type", event.target.value)}>
-              <option value="all">Tất cả vũ khí và đạn dược</option>
-              <option value="weapon">Vũ khí - khí tài</option>
-              <option value="ammunition">Đạn dược</option>
+            <span className={labelClassName}>Loại cần Tìm kiếm</span>
+            <select className={inputClassName} value={filters.categoryId} onChange={(event) => updateFilter("categoryId", event.target.value)}>
+              <option value="">Tất cả danh mục</option>
+              {categories.map((category) => (
+                <option key={category.id} value={category.id}>{category.name}</option>
+              ))}
             </select>
           </label>
           <label>
@@ -259,14 +266,14 @@ export default function AdvancedWeaponSearch() {
           </button>
           <button type="submit" disabled={loading} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60">
             <Search size={17} />
-            {loading ? "Đang tra cứu..." : "Tra cứu"}
+            {loading ? "Đang Tìm kiếm..." : "Tìm kiếm"}
           </button>
         </div>
       </form>
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-          <h2 className="font-bold text-slate-800">Kết quả tra cứu</h2>
+          <h2 className="font-bold text-slate-800">Kết quả Tìm kiếm</h2>
           <span className="text-sm text-slate-500">{loading ? "Đang tìm..." : `${results.length} kết quả`}</span>
         </div>
         <Box sx={{ height: 480, width: "100%" }}>
@@ -276,7 +283,7 @@ export default function AdvancedWeaponSearch() {
             loading={loading}
             pageSizeOptions={[10, 20, 50]}
             initialState={{ pagination: { paginationModel: { pageSize: 10, page: 0 } } }}
-            localeText={{ noRowsLabel: hasSearched ? "Không tìm thấy vũ khí hoặc đạn dược phù hợp." : "Chọn ít nhất một tiêu chí để bắt đầu tra cứu." }}
+            localeText={{ noRowsLabel: hasSearched ? "Không tìm thấy vũ khí hoặc đạn dược phù hợp." : "Chọn ít nhất một tiêu chí để bắt đầu Tìm kiếm." }}
             disableRowSelectionOnClick
           />
         </Box>

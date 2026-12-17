@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
 Controller,
 Get,
 Post,
@@ -15,6 +16,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 
 
 import { ProductService } from './product.service';
+import type { ProductVariantBatchInput, ProductVariantInput } from './product.service';
 import { LogService } from '../log/log.service';
 
 import { CreateProductDto } from './dto/create-product.dto';
@@ -27,6 +29,45 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
+function parseVariantBatch(body: Record<string, string>): ProductVariantBatchInput {
+  let variants: unknown;
+  let deletedVariantIds: unknown = [];
+  try {
+    variants = JSON.parse(body.variants || 'null');
+    deletedVariantIds = JSON.parse(body.deletedVariantIds || '[]');
+  } catch {
+    throw new BadRequestException('Danh sách biến thể không hợp lệ');
+  }
+
+  if (
+    !Array.isArray(variants) ||
+    variants.some((variant) => {
+      if (!variant || typeof variant !== 'object') return true;
+      const item = variant as Record<string, unknown>;
+      return (
+        (item.id !== undefined && typeof item.id !== 'number') ||
+        (item.classification !== undefined && typeof item.classification !== 'string') ||
+        (item.origin !== undefined && typeof item.origin !== 'string') ||
+        (item.note !== undefined && typeof item.note !== 'string')
+      );
+    }) ||
+    !Array.isArray(deletedVariantIds) ||
+    deletedVariantIds.some((id) => typeof id !== 'number')
+  ) {
+    throw new BadRequestException('Danh sách biến thể không hợp lệ');
+  }
+
+  return {
+    name: body.name || '',
+    unit: body.unit || '',
+    categoryId: body.categoryId || '',
+    storageLocation: body.storageLocation,
+    usageHistory: body.usageHistory,
+    documents: body.documents,
+    variants: variants as ProductVariantInput[],
+    deletedVariantIds: deletedVariantIds as number[],
+  };
+}
 
 
 
@@ -58,6 +99,12 @@ return this.productService.findAll();
 @UseGuards(JwtAuthGuard, RolesGuard)
 transferOptions(){
   return this.productService.transferOptions();
+}
+
+@Get(':id/variants')
+@UseGuards(JwtAuthGuard, RolesGuard)
+findVariants(@Param('id') id: string) {
+  return this.productService.findVariants(Number(id));
 }
 
 @Post('transfer')
@@ -127,6 +174,30 @@ async create(
   return created;
 }
 
+@Post('variants')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('SYSADMIN', 'ADMIN', 'STAFF', 'USER')
+@UseInterceptors(FileInterceptor('image'))
+async createVariants(
+  @Req() req: any,
+  @Body() body: Record<string, string>,
+  @UploadedFile() image?: any,
+) {
+  const created = await this.productService.createVariants(
+    parseVariantBatch(body),
+    image,
+  );
+  await Promise.all(
+    created.map((product) =>
+      this.logService.create(req.user, 'Thêm vũ khí mới', {
+        id: product.id,
+        name: product.name,
+        unit: product.unit,
+      }),
+    ),
+  );
+  return created;
+}
 
 
 
@@ -159,8 +230,46 @@ async update(
   return updated;
 }
 
+@Patch(':id/variants')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('SYSADMIN', 'ADMIN', 'STAFF', 'USER')
+@UseInterceptors(FileInterceptor('image'))
+async updateVariants(
+  @Req() req: any,
+  @Param('id') id: string,
+  @Body() body: Record<string, string>,
+  @UploadedFile() image?: any,
+) {
+  const result = await this.productService.updateVariants(
+    Number(id),
+    parseVariantBatch(body),
+    image,
+  );
+  await this.logService.create(req.user, 'Cập nhật các biến thể vũ khí', {
+    name: result.updated[0]?.name || result.created[0]?.name,
+    updatedIds: result.updated.map((product) => product.id),
+    createdIds: result.created.map((product) => product.id),
+    deletedIds: result.deletedIds,
+  });
+  return result;
+}
 
 
+
+@Delete('variants')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('SYSADMIN', 'ADMIN', 'STAFF', 'USER')
+async removeVariants(
+  @Req() req: any,
+  @Body() body: { ids: number[] },
+) {
+  const removed = await this.productService.removeVariants(body?.ids);
+  await this.logService.create(req.user, 'Xóa các biến thể vũ khí', {
+    ids: removed.map((product) => product.id),
+    name: removed[0]?.name,
+  });
+  return removed;
+}
 
 @Delete(':id')
 @UseGuards(

@@ -14,6 +14,7 @@ export class PrismaService
     'category',
     'product',
     'registration',
+    'collectiveRegistration',
     'owner',
     'productDetail',
     'repairRecord',

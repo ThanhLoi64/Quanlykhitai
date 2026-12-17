@@ -15,6 +15,7 @@ import AdminLayout from "../components/AdminLayout";
 import ProtectedRoute from "./ProtectedRoute";
 import ProductDetail from "../pages/ProductDetail";
 import Registration from "../pages/Registration";
+import CollectiveRegistration from "../pages/CollectiveRegistration";
 import Owner from "../pages/Owner";
 import Inventory from "../pages/Inventory";
 import Export from "../pages/Export";
@@ -58,6 +59,10 @@ return (
         <Route path="/products/:id" element={<ProductDetail />} />
 
         <Route path="/registrations" element={<Registration />} />
+        <Route
+          path="/collective-registrations"
+          element={<CollectiveRegistration />}
+        />
 
         <Route path="/owners" element={<Owner />} />
 

@@ -5,13 +5,12 @@ import {
   EyeOff,
   Lock,
   LockKeyhole,
-  Shield,
   UserRound,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogActions, DialogContent, DialogTitle } from "@mui/material";
 import api from "../api/api";
-import loginBg from "../assets/quandoi.avif";
+import loginBg from "../assets/BG/background-co-to-quoc-04-1.jpg";
 import ThemeToggle from "../components/ThemeToggle";
 
 export default function Login() {
@@ -121,7 +120,7 @@ export default function Login() {
               <h1 className="text-2xl font-extrabold tracking-[0.02em] text-blue-600">
                 QUẢN LÝ VKTB - KT - ĐD
               </h1>
-              <p className="mt-0.5 text-[11px] tracking-[0.5px] text-slate-500">
+              <p className="mt-0.5 text-[9px] tracking-[0.5px] text-slate-500">
                 HỆ THỐNG QUẢN LÝ VŨ KHÍ - TRANG BỊ - KHÍ TÀI - ĐẠN DƯỢC
               </p>
             </div>
@@ -211,16 +210,18 @@ export default function Login() {
       <div
         className="relative hidden min-h-[280px] flex-1 min-w-0 bg-cover bg-center bg-no-repeat md:block"
         style={{
-          backgroundImage: `linear-gradient(90deg, rgba(15, 23, 42, 0.15), rgba(15, 23, 42, 0.05)), url(${loginBg})`,
+          backgroundImage: `linear-gradient(90deg, rgba(15, 23, 42, 0.15), rgba(15, 23, 42, 0.05)), url("${loginBg}")`,
+          backgroundSize: "cover",
+          backgroundPosition: "right center",
         }}
       >
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent p-6 md:p-8 lg:p-10">
-          <h2 className="max-w-[600px] text-3xl font-extrabold leading-tight text-white md:text-[2rem] lg:text-[2.3rem]">
-            Hệ thống quản lý
+          <h2 className="text-xl font-extrabold leading-tight text-white md:text-[2rem] lg:text-[2.3rem]">
+            HỆ THỐNG QUẢN LÝ
             <br />
-            khí tài &amp; trang bị
+             <h2 className="text-lg"> VŨ KHÍ - TRANG BỊ - KHÍ TÀI - ĐẠN DƯỢC</h2>
           </h2>
-          <p className="mt-3 max-w-[520px] text-sm leading-7 text-white/80 md:text-[15px]">
+          <p className="mt-3 text-sm leading-7 text-white/80 md:text-[15px]">
             Quản lý, theo dõi và kiểm soát trang bị một cách chính xác, an toàn và hiệu quả.
           </p>
         </div>

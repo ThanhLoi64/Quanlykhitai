@@ -5,6 +5,17 @@ type InventoryTemplateData = {
   warehouseNames: string[];
 };
 
+type RegistrationTemplateData = {
+  owners: Array<{ fullName: string; department?: string | null }>;
+  products: Array<{
+    name: string;
+    origin?: string | null;
+    classification?: string | null;
+    category?: { name: string } | null;
+  }>;
+  inventories: Array<{ serialNumber: string }>;
+};
+
 function styleHeader(row: ExcelJS.Row) {
   row.font = { bold: true, color: { argb: "FFFFFFFF" } };
   row.fill = {
@@ -100,4 +111,86 @@ export async function downloadOwnerTemplate() {
   worksheet.views = [{ state: "frozen", ySplit: 1 }];
 
   await downloadWorkbook(workbook, "mau-quan-nhan.xlsx");
+}
+
+export async function downloadRegistrationTemplate({
+  owners,
+  products,
+  inventories,
+}: RegistrationTemplateData) {
+  const workbook = new ExcelJS.Workbook();
+  const worksheet = workbook.addWorksheet("Đăng ký");
+  const lists = workbook.addWorksheet("Lists");
+  lists.state = "hidden";
+
+  worksheet.columns = [
+    { header: "Người sử dụng", key: "ownerName", width: 28 },
+    { header: "Đơn vị", key: "department", width: 28 },
+    { header: "Loại súng / khí tài", key: "productName", width: 30 },
+    { header: "Danh mục", key: "category", width: 24 },
+    { header: "Xuất xứ", key: "origin", width: 22 },
+    { header: "Biến thể / phân cấp", key: "classification", width: 24 },
+    { header: "Số hiệu", key: "serialNumber", width: 22 },
+    { header: "Phụ tùng", key: "accessory", width: 28 },
+    { header: "Trang bị", key: "equipment", width: 24 },
+    { header: "Quân cụ", key: "militaryEquipment", width: 24 },
+  ];
+  styleHeader(worksheet.getRow(1));
+  worksheet.views = [{ state: "frozen", ySplit: 1 }];
+  worksheet.getColumn("G").numFmt = "@";
+
+  const unique = (values: Array<string | null | undefined>) => [
+    ...new Set(values.map((value) => value?.trim() || "").filter(Boolean)),
+  ];
+  addListValidation(
+    worksheet,
+    "A2:A501",
+    lists,
+    "A",
+    unique(owners.map((owner) => owner.fullName)),
+  );
+  addListValidation(
+    worksheet,
+    "B2:B501",
+    lists,
+    "B",
+    unique(owners.map((owner) => owner.department)),
+  );
+  addListValidation(
+    worksheet,
+    "C2:C501",
+    lists,
+    "C",
+    unique(products.map((product) => product.name)),
+  );
+  addListValidation(
+    worksheet,
+    "D2:D501",
+    lists,
+    "D",
+    unique(products.map((product) => product.category?.name)),
+  );
+  addListValidation(
+    worksheet,
+    "E2:E501",
+    lists,
+    "E",
+    unique(products.map((product) => product.origin)),
+  );
+  addListValidation(
+    worksheet,
+    "F2:F501",
+    lists,
+    "F",
+    unique(products.map((product) => product.classification)),
+  );
+  addListValidation(
+    worksheet,
+    "G2:G501",
+    lists,
+    "G",
+    unique(inventories.map((inventory) => inventory.serialNumber)),
+  );
+
+  await downloadWorkbook(workbook, "mau-dang-ky-khi-tai.xlsx");
 }

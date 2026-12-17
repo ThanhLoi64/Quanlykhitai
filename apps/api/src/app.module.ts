@@ -8,6 +8,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { CategoryModule } from './category/category.module';
 import { ProductModule } from './product/product.module';
 import { RegistrationModule } from './registration/registration.module';
+import { CollectiveRegistrationModule } from './collective-registration/collective-registration.module';
 import { OwnerModule } from './owner/owner.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { ProductDetailModule } from './product-detail/product-detail.module';
@@ -28,6 +29,7 @@ import { AdminModule } from './admin/admin.module';
     CategoryModule,
     ProductModule,
     RegistrationModule,
+    CollectiveRegistrationModule,
     OwnerModule,
     InventoryModule,
     ProductDetailModule,

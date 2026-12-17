@@ -26,6 +26,7 @@ describe('AdminAccountsService', () => {
       transfer: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
       registration: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
       repairRecord: { deleteMany: jest.fn().mockResolvedValue({ count: 3 }) },
+      collectiveRegistration: { deleteMany: jest.fn().mockResolvedValue({ count: 11 }) },
       ammunition: { deleteMany: jest.fn().mockResolvedValue({ count: 4 }) },
       productDetail: { deleteMany: jest.fn().mockResolvedValue({ count: 5 }) },
       product: { deleteMany: jest.fn().mockResolvedValue({ count: 6 }) },
@@ -221,7 +222,7 @@ describe('AdminAccountsService', () => {
     expect(result).toMatchObject({
       username: 'unit-admin',
       tenantName: 'Đơn vị 42',
-      totalDeleted: 55,
+      totalDeleted: 66,
       deletedRecords: { transfers: 1, logs: 10 },
     });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
@@ -256,7 +257,30 @@ describe('AdminAccountsService', () => {
         ],
       },
     });
-    for (const model of ['ammunition', 'productDetail', 'product', 'owner', 'warehouse', 'category', 'appLog']) {
+    expect(transaction.collectiveRegistration.deleteMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { tenantId: 42 },
+          { detail: { is: { tenantId: 42 } } },
+          { owner: { is: { tenantId: 42 } } },
+        ],
+      },
+    });
+    expect(
+      transaction.collectiveRegistration.deleteMany.mock.invocationCallOrder[0],
+    ).toBeLessThan(transaction.productDetail.deleteMany.mock.invocationCallOrder[0]);
+    expect(transaction.ammunition.deleteMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { tenantId: 42 },
+          { product: { is: { tenantId: 42 } } },
+        ],
+      },
+    });
+    expect(
+      transaction.ammunition.deleteMany.mock.invocationCallOrder[0],
+    ).toBeLessThan(transaction.product.deleteMany.mock.invocationCallOrder[0]);
+    for (const model of ['productDetail', 'product', 'owner', 'warehouse', 'category', 'appLog']) {
       expect(transaction[model].deleteMany).toHaveBeenCalledWith({ where: { tenantId: 42 } });
     }
     expect(prisma.user.update).not.toHaveBeenCalled();

@@ -3,11 +3,19 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CreateInventoryDto } from "./dto/create-inventory.dto";
 import { UpdateInventoryDto } from "./dto/update-inventory.dto";
 import { ImportInventoryItemDto } from "./dto/import-inventory.dto";
-import { CreateTransferBatchDto, CreateTransferDto } from './dto/create-transfer.dto';
+import {
+  CreateTransferBatchDto,
+  CreateTransferDto,
+  MoveInventoryWarehouseDto,
+} from './dto/create-transfer.dto';
 import { UserRole } from '@prisma/client';
 import { randomUUID } from 'crypto';
 
 type TenantNode = { id: number; parentId: number | null };
+
+function isAmmunitionCategory(categoryName: string) {
+  return /đạn|dan duoc|ammunition/i.test(categoryName);
+}
 
 function getDescendantTenantIds(tenants: TenantNode[], ancestorId: number) {
   const childrenByParent = new Map<number, number[]>();
@@ -84,6 +92,21 @@ function parseImportOrderSignedDate(value?: string | null) {
   return date;
 }
 
+function normalizeProductLabel(value: string) {
+  return value.trim().toLocaleLowerCase('vi');
+}
+
+function getProductVariantLabel(product: {
+  name: string;
+  classification?: string | null;
+  origin?: string | null;
+}) {
+  return [product.name, product.classification, product.origin]
+    .map((value) => value?.trim())
+    .filter(Boolean)
+    .join(' · ');
+}
+
 @Injectable()
 export class InventoryService {
   async incomingTransfers(user: { id: number; username: string }) {
@@ -119,7 +142,15 @@ export class InventoryService {
             select: { id: true, username: true },
           }),
           this.prisma.warehouse.findMany({
-            where: { id: { in: [...new Set(transfers.map((transfer) => transfer.toWarehouseId))] } },
+            where: {
+              id: {
+                in: [...new Set(
+                  transfers
+                    .map((transfer) => transfer.toWarehouseId)
+                    .filter((id): id is number => typeof id === 'number'),
+                )],
+              },
+            },
             select: { id: true, name: true },
           }),
         ]);
@@ -170,7 +201,9 @@ export class InventoryService {
           .filter((id): id is number => typeof id === 'number'),
       )];
       const warehouseIds = [...new Set(
-        transfers.map((transfer) => transfer.toWarehouseId),
+        transfers
+          .map((transfer) => transfer.toWarehouseId)
+          .filter((id): id is number => typeof id === 'number'),
       )];
       const [users, tenants, warehouses] = await Promise.all([
         this.prisma.user.findMany({
@@ -221,7 +254,9 @@ export class InventoryService {
         const transferData = transfer as typeof transfer & { approvalUserId: number; toUserId?: number };
         return [transferData.approvalUserId, transferData.toUserId];
       }).filter(Boolean) as number[];
-      const warehouseIds = transfers.map((transfer) => transfer.toWarehouseId);
+      const warehouseIds = transfers
+        .map((transfer) => transfer.toWarehouseId)
+        .filter((id): id is number => typeof id === 'number');
       const [users, warehouses, sourceUser] = await Promise.all([
         this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, username: true } }),
         this.prisma.warehouse.findMany({ where: { id: { in: warehouseIds } }, select: { id: true, name: true } }),
@@ -320,7 +355,13 @@ export class InventoryService {
             where: { tenantId: destinationTenantId, productId: targetProduct.id, batch: sourceAmmunition.batch },
           });
           if (targetAmmunition) {
-            await tx.ammunition.update({ where: { id: targetAmmunition.id }, data: { quantity: { increment: transfer.quantity }, warehouseId: transfer.toWarehouseId } });
+            await tx.ammunition.update({
+              where: { id: targetAmmunition.id },
+              data: {
+                quantity: { increment: transfer.quantity },
+                warehouseId: transfer.toWarehouseId ?? null,
+              },
+            });
           } else {
             await tx.ammunition.create({
               data: {
@@ -329,7 +370,7 @@ export class InventoryService {
                 unit: sourceAmmunition.unit,
                 quantity: transfer.quantity,
                 productionYear: sourceAmmunition.productionYear,
-                warehouseId: transfer.toWarehouseId,
+                warehouseId: transfer.toWarehouseId ?? null,
                 tenantId: destinationTenantId,
               },
             });
@@ -377,7 +418,7 @@ export class InventoryService {
           data: {
             tenantId: destinationTenantId,
             productId: targetProduct.id,
-            warehouseId: transfer.toWarehouseId,
+            warehouseId: transfer.toWarehouseId ?? null,
           },
         });
         await tx.product.update({
@@ -570,7 +611,7 @@ export class InventoryService {
 
     const ammunitionId = dto.ammunitionId ? Number(dto.ammunitionId) : undefined;
     const productDetailId = dto.productDetailId ? Number(dto.productDetailId) : undefined;
-    const toWarehouseId = Number(dto.toWarehouseId);
+    const toWarehouseId = dto.toWarehouseId ? Number(dto.toWarehouseId) : undefined;
     const toUserId = Number(dto.toUserId);
     let sourceAmmunition: any = null;
 
@@ -604,33 +645,42 @@ export class InventoryService {
       : null;
     if (productDetailId && (!detail || detail.status !== 'IN_STOCK')) throw new BadRequestException('Chỉ được xuất khí tài đang trong kho');
 
-    const destinationRows = await this.prisma.$queryRawUnsafe(
-      'SELECT id, "tenantId", name FROM "Warehouse" WHERE id = $1 LIMIT 1',
-      toWarehouseId,
-    ) as Array<{ id: number; tenantId: number; name: string }>;
-    const destination = destinationRows[0];
-    console.log('[TRANSFER DEBUG]', {
-      sourceTenantId,
-      productDetailId,
-      ammunitionId,
-      requestedWarehouseId: toWarehouseId,
-      destination,
-    });
-    if (!destination) throw new BadRequestException('Kho nhận không thuộc tài khoản đích');
-    if (destination.tenantId === sourceTenantId) {
-      throw new BadRequestException('Đơn vị nhận phải khác đơn vị hiện tại');
-    }
-
     const [recipient, tenants] = await this.prisma.runWithoutTenant(() =>
       Promise.all([
         this.prisma.user.findFirst({
-          where: { id: toUserId, tenantId: destination.tenantId, isActive: true },
+          where: { id: toUserId, isActive: true },
           select: { id: true, tenantId: true },
         }),
         this.prisma.tenant.findMany({ select: { id: true, parentId: true } }),
       ]),
     );
     if (!recipient) throw new BadRequestException('Tài khoản nhận không hợp lệ');
+    if (recipient.tenantId === sourceTenantId) {
+      throw new BadRequestException('Đơn vị nhận phải khác đơn vị hiện tại');
+    }
+
+    let destination: { id: number; tenantId: number; name: string } | null = null;
+    if (toWarehouseId !== undefined) {
+      if (!Number.isInteger(toWarehouseId) || toWarehouseId <= 0) {
+        throw new BadRequestException('Kho nhận không hợp lệ');
+      }
+      const destinationRows = await this.prisma.$queryRawUnsafe(
+        'SELECT id, "tenantId", name FROM "Warehouse" WHERE id = $1 LIMIT 1',
+        toWarehouseId,
+      ) as Array<{ id: number; tenantId: number; name: string }>;
+      destination = destinationRows[0] || null;
+      if (!destination || destination.tenantId !== recipient.tenantId) {
+        throw new BadRequestException('Kho nhận không thuộc tài khoản đích');
+      }
+    }
+
+    console.log('[TRANSFER DEBUG]', {
+      sourceTenantId,
+      productDetailId,
+      ammunitionId,
+      requestedWarehouseId: toWarehouseId ?? null,
+      destinationTenantId: recipient.tenantId,
+    });
     const isChildAccount = getDescendantTenantIds(tenants, sourceTenantId).has(recipient.tenantId);
     let approver: { id: number; tenantId: number } | null = null;
     if (!isChildAccount) {
@@ -673,12 +723,12 @@ export class InventoryService {
         ammunitionId,
         quantity: ammunitionId ? Number(dto.quantity) : 1,
         fromTenantId: sourceTenantId,
-        toTenantId: destination.tenantId,
+        toTenantId: recipient.tenantId,
         toUserId: recipient.id,
-        toWarehouseId,
+        ...(toWarehouseId !== undefined ? { toWarehouseId } : {}),
         fromWarehouseName:
           detail?.warehouse?.name || sourceAmmunition?.warehouse?.name || null,
-        toWarehouseName: destination.name,
+        toWarehouseName: destination?.name || 'Để ở đơn vị',
         approvalTenantId: approver?.tenantId ?? sourceTenantId,
         approvalUserId: approver?.id ?? user.id,
         batchId,
@@ -752,9 +802,7 @@ export class InventoryService {
     const inventoryProductIds = products
       .filter(
         (product) =>
-          !/đạn|dan duoc|đạn dược|ammunition/i.test(
-            `${product.name} ${product.category.name}`,
-          ),
+          !isAmmunitionCategory(product.category.name),
       )
       .map((product) => product.id);
     const selectedProductIds = categoryId
@@ -762,9 +810,7 @@ export class InventoryService {
           .filter(
             (product) =>
               product.categoryId === categoryId &&
-              !/đạn|dan duoc|đạn dược|ammunition/i.test(
-                `${product.name} ${product.category.name}`,
-              ),
+              !isAmmunitionCategory(product.category.name),
           )
           .map((product) => product.id)
       : inventoryProductIds;
@@ -789,6 +835,8 @@ export class InventoryService {
             select: {
               id: true,
               name: true,
+              classification: true,
+              origin: true,
               categoryId: true,
               category: { select: { id: true, name: true } },
             },
@@ -811,6 +859,8 @@ export class InventoryService {
         select: {
           id: true,
           name: true,
+          classification: true,
+          origin: true,
           categoryId: true,
           category: { select: { id: true, name: true } },
         },
@@ -821,9 +871,7 @@ export class InventoryService {
     ]);
     const inventoryProducts = products.filter(
       (product) =>
-        !/đạn|dan duoc|đạn dược|ammunition/i.test(
-          `${product.name} ${product.category.name}`,
-        ),
+        !isAmmunitionCategory(product.category.name),
     );
     const groupedCounts = await this.prisma.productDetail.groupBy({
       by: ['productId'],
@@ -930,65 +978,122 @@ export class InventoryService {
   }
 
   async importFromExcel(rows: ImportInventoryItemDto[]) {
-    const results: any[] = [];
+    const tenantId = this.prisma.getCurrentTenantId();
+    if (!tenantId) throw new BadRequestException('Tenant không hợp lệ');
 
-    for (const row of rows) {
-      if (!row.serialNumber) {
+    const created: any[] = [];
+    const failures: Array<{ row: number; message: string }> = [];
+    const products = await this.prisma.product.findMany({
+      where: { tenantId },
+      select: { id: true, name: true, classification: true, origin: true },
+    });
+
+    for (const [index, row] of rows.entries()) {
+      const serialNumber = row.serialNumber?.trim();
+      const productName = row.productName?.trim();
+      const warehouseName = row.warehouseName?.trim();
+      if (!serialNumber) {
+        failures.push({ row: index + 2, message: 'Thiếu số hiệu' });
         continue;
       }
 
       let productId = row.productId;
-      if (!productId && row.productName) {
-        const product = await this.prisma.product.findFirst({
-          where: { name: { equals: row.productName, mode: "insensitive" } },
-        });
-        productId = product?.id;
+      if (!productId && productName) {
+        const normalizedInput = normalizeProductLabel(productName);
+        const variantMatches = products.filter(
+          (product) =>
+            normalizeProductLabel(getProductVariantLabel(product)) ===
+            normalizedInput,
+        );
+        const matchingProducts =
+          variantMatches.length > 0
+            ? variantMatches
+            : products.filter(
+                (product) =>
+                  normalizeProductLabel(product.name) === normalizedInput,
+              );
+        if (matchingProducts.length === 1) {
+          productId = matchingProducts[0].id;
+        } else if (matchingProducts.length > 1) {
+          failures.push({
+            row: index + 2,
+            message: `Khí tài "${productName}" có nhiều biến thể; vui lòng chọn đầy đủ tên biến thể trong mẫu nhập kho`,
+          });
+          continue;
+        }
       }
-
-      let warehouseId = row.warehouseId;
-      if (!warehouseId && row.warehouseName) {
-        const warehouse = await this.prisma.warehouse.findFirst({
-          where: { name: { equals: row.warehouseName, mode: "insensitive" } },
+      if (!productId) {
+        failures.push({
+          row: index + 2,
+          message: productName
+            ? `Không tìm thấy khí tài "${productName}" trong đơn vị`
+            : 'Thiếu tên khí tài',
         });
-        warehouseId = warehouse?.id;
-      }
-
-      if (!productId || !warehouseId) {
         continue;
       }
 
-      const tenantId = this.prisma.getCurrentTenantId();
-      if (!tenantId) continue;
+      let warehouseId = row.warehouseId;
+      if (!warehouseId && warehouseName) {
+        const warehouse = await this.prisma.warehouse.findFirst({
+          where: { tenantId, name: { equals: warehouseName, mode: 'insensitive' } },
+          select: { id: true },
+        });
+        warehouseId = warehouse?.id;
+      }
+      if (!warehouseId) {
+        failures.push({
+          row: index + 2,
+          message: warehouseName
+            ? `Không tìm thấy đầu mối "${warehouseName}" trong đơn vị`
+            : 'Thiếu đầu mối',
+        });
+        continue;
+      }
+
       const [product, warehouse] = await Promise.all([
-        this.prisma.product.findUnique({ where: { id: productId }, select: { tenantId: true } }),
-        this.prisma.warehouse.findUnique({ where: { id: warehouseId }, select: { tenantId: true } }),
+        this.prisma.product.findFirst({
+          where: { id: productId, tenantId },
+          select: { id: true },
+        }),
+        this.prisma.warehouse.findFirst({
+          where: { id: warehouseId, tenantId },
+          select: { id: true },
+        }),
       ]);
-      if (product?.tenantId !== tenantId || warehouse?.tenantId !== tenantId) continue;
+      if (!product) {
+        failures.push({ row: index + 2, message: 'Khí tài không thuộc đơn vị hiện tại' });
+        continue;
+      }
+      if (!warehouse) {
+        failures.push({ row: index + 2, message: 'Đầu mối không thuộc đơn vị hiện tại' });
+        continue;
+      }
 
-      const created = await this.prisma.productDetail.create({
-        data: {
-          tenantId,
-          serialNumber: row.serialNumber,
-          accessory: row.accessory,
-          equipment: row.equipment,
-          militaryEquipment: row.militaryEquipment,
-          importOrder: row.importOrder,
-          importOrderSignedDate: parseImportOrderSignedDate(row.importOrderSignedDate),
-          status: row.status || "IN_STOCK",
-          product: { connect: { id: productId } },
-          warehouse: { connect: { id: warehouseId } },
-        },
+      const item = await this.prisma.$transaction(async (transaction) => {
+        const createdItem = await transaction.productDetail.create({
+          data: {
+            tenantId,
+            serialNumber,
+            accessory: row.accessory?.trim() || undefined,
+            equipment: row.equipment?.trim() || undefined,
+            militaryEquipment: row.militaryEquipment?.trim() || undefined,
+            importOrder: row.importOrder?.trim() || undefined,
+            importOrderSignedDate: parseImportOrderSignedDate(row.importOrderSignedDate),
+            status: row.status?.trim() || 'IN_STOCK',
+            product: { connect: { id: productId } },
+            warehouse: { connect: { id: warehouseId } },
+          },
+        });
+        await transaction.product.update({
+          where: { id: productId },
+          data: { quantity: { increment: 1 } },
+        });
+        return createdItem;
       });
-
-      await this.prisma.product.update({
-        where: { id: productId },
-        data: { quantity: { increment: 1 } },
-      });
-
-      results.push(created);
+      created.push(item);
     }
 
-    return results;
+    return { created, failures };
   }
 
   async update(id: number, dto: UpdateInventoryDto) {
@@ -1069,6 +1174,60 @@ export class InventoryService {
     }
 
     return updated;
+  }
+
+  async moveWarehouse(dto: MoveInventoryWarehouseDto) {
+    const tenantId = this.prisma.getCurrentTenantId();
+    if (!tenantId) throw new BadRequestException('Tenant không hợp lệ');
+    if (!dto || typeof dto !== 'object') {
+      throw new BadRequestException('Thông tin chuyển đầu mối không hợp lệ');
+    }
+    if (!Number.isInteger(dto.warehouseId) || dto.warehouseId <= 0) {
+      throw new BadRequestException('Đầu mối nhận không hợp lệ');
+    }
+    if (
+      !Array.isArray(dto.productDetailIds) ||
+      dto.productDetailIds.length === 0 ||
+      dto.productDetailIds.some((id) => !Number.isInteger(id) || id <= 0)
+    ) {
+      throw new BadRequestException('Vui lòng chọn ít nhất một khí tài hợp lệ');
+    }
+    if (new Set(dto.productDetailIds).size !== dto.productDetailIds.length) {
+      throw new BadRequestException('Danh sách khí tài bị trùng');
+    }
+
+    return this.prisma.$transaction(async (tx: any) => {
+      const warehouse = await tx.warehouse.findFirst({
+        where: { id: dto.warehouseId, tenantId },
+        select: { id: true },
+      });
+      if (!warehouse) throw new BadRequestException('Đầu mối nhận không thuộc đơn vị hiện tại');
+
+      const eligibleItems = await tx.productDetail.findMany({
+        where: {
+          id: { in: dto.productDetailIds },
+          tenantId,
+          status: 'IN_STOCK',
+        },
+        select: { id: true },
+      });
+      if (eligibleItems.length !== dto.productDetailIds.length) {
+        throw new BadRequestException('Một số khí tài không còn trong kho hoặc không thuộc đơn vị hiện tại');
+      }
+
+      const result = await tx.productDetail.updateMany({
+        where: {
+          id: { in: dto.productDetailIds },
+          tenantId,
+          status: 'IN_STOCK',
+        },
+        data: { warehouseId: dto.warehouseId },
+      });
+      if (result.count !== dto.productDetailIds.length) {
+        throw new BadRequestException('Không thể chuyển toàn bộ khí tài đã chọn');
+      }
+      return { movedCount: result.count };
+    });
   }
 
   async remove(id: number) {

@@ -12,11 +12,38 @@ import {
 } from "@mui/material/styles";
 import type {} from "@mui/x-data-grid/themeAugmentation";
 
+const backgroundFiles = import.meta.glob("../assets/BG/*.{jpg,jpeg,png,avif,webp}", {
+  eager: true,
+  query: "?url",
+  import: "default",
+}) as Record<string, string>;
+
+export type BackgroundPreset = {
+  id: string;
+  name: string;
+  url: string;
+};
+
+export const backgroundPresets: BackgroundPreset[] = [
+  { id: "none", name: "Không dùng ảnh nền", url: "" },
+  ...Object.entries(backgroundFiles).map(([path, url]) => {
+    const fileName = path.split("/").pop()?.replace(/\.[^.]+$/, "") || path;
+    return {
+      id: `file:${fileName}`,
+      name: fileName,
+      url,
+    };
+  }),
+];
+
 type ColorMode = "light" | "dark";
 
 type ColorModeContextValue = {
   mode: ColorMode;
   toggleMode: () => void;
+  backgroundId: string;
+  backgroundUrl: string;
+  setBackground: (id: string, url: string) => void;
 };
 
 const ColorModeContext = createContext<ColorModeContextValue | null>(null);
@@ -50,11 +77,41 @@ export function ColorModeProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<ColorMode>(() =>
     localStorage.getItem("colorMode") === "dark" ? "dark" : "light",
   );
+  const [backgroundId, setBackgroundId] = useState(() =>
+    localStorage.getItem("appBackgroundId") || "none",
+  );
+  const [backgroundUrl, setBackgroundUrl] = useState(() => {
+    const id = localStorage.getItem("appBackgroundId") || "none";
+    const preset = backgroundPresets.find((item) => item.id === id);
+    if (preset) return preset.url;
+    if (id === "custom") return localStorage.getItem("appCustomBackgroundUrl") || "";
+    return "";
+  });
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = mode;
     localStorage.setItem("colorMode", mode);
   }, [mode]);
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty(
+      "--app-background-image",
+      backgroundUrl ? `url("${backgroundUrl}")` : "none",
+    );
+    root.dataset.appBackground = backgroundUrl ? "custom" : "none";
+  }, [backgroundUrl]);
+
+  function setBackground(id: string, url: string) {
+    setBackgroundId(id);
+    setBackgroundUrl(url);
+    localStorage.setItem("appBackgroundId", id);
+    if (id === "custom") {
+      localStorage.setItem("appCustomBackgroundUrl", url);
+    } else {
+      localStorage.removeItem("appCustomBackgroundUrl");
+    }
+  }
 
   const theme = useMemo(() => {
     const palette = palettes[mode];
@@ -144,8 +201,11 @@ export function ColorModeProvider({ children }: { children: ReactNode }) {
     () => ({
       mode,
       toggleMode: () => setMode((current) => current === "light" ? "dark" : "light"),
+      backgroundId,
+      backgroundUrl,
+      setBackground,
     }),
-    [mode],
+    [mode, backgroundId, backgroundUrl],
   );
 
   return (

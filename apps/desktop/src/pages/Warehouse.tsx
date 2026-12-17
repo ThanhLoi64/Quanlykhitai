@@ -1,14 +1,46 @@
 import { useEffect, useState } from "react";
 import api from "../api/api";
 import { toast } from "sonner";
+import { useNavigate } from "react-router-dom";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
-import { Box, Button } from "@mui/material";
+import {
+  Box,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+} from "@mui/material";
 import { Delete, Edit } from "@mui/icons-material";
 
+type InventoryDetail = {
+  productId: number;
+  product?: { name?: string | null } | null;
+  warehouseId?: number | null;
+  warehouse?: { id?: number | null } | null;
+  status: string;
+};
+
 export default function Warehouse() {
+  const navigate = useNavigate();
   const [warehouses, setWarehouses] = useState<any[]>([]);
 
   const [open, setOpen] = useState(false);
+  const [detailWarehouse, setDetailWarehouse] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
+  const [inventoryByProduct, setInventoryByProduct] = useState<
+    { productId: number; productName: string; quantity: number }[]
+  >([]);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState(false);
 
   const [editId, setEditId] = useState<number | null>(null);
 
@@ -123,6 +155,51 @@ export default function Warehouse() {
 
     load();
   }
+
+  async function openDetails(warehouse: { id: number; name: string }) {
+    setDetailWarehouse(warehouse);
+    setInventoryByProduct([]);
+    setDetailsError(false);
+    setDetailsLoading(true);
+
+    try {
+      const { data } = await api.get<InventoryDetail[]>("/inventory");
+      const quantities = new Map<
+        number,
+        { productId: number; productName: string; quantity: number }
+      >();
+
+      data.forEach((item) => {
+        const itemWarehouseId = item.warehouseId ?? item.warehouse?.id;
+        if (itemWarehouseId !== warehouse.id || item.status !== "IN_STOCK") {
+          return;
+        }
+
+        const existing = quantities.get(item.productId);
+        if (existing) {
+          existing.quantity += 1;
+        } else {
+          quantities.set(item.productId, {
+            productId: item.productId,
+            productName: item.product?.name || `Khí tài #${item.productId}`,
+            quantity: 1,
+          });
+        }
+      });
+
+      setInventoryByProduct(
+        [...quantities.values()].sort((a, b) =>
+          a.productName.localeCompare(b.productName, "vi"),
+        ),
+      );
+    } catch {
+      setDetailsError(true);
+      toast.error("Không tải được chi tiết số lượng khí tài");
+    } finally {
+      setDetailsLoading(false);
+    }
+  }
+
   function TreeNode({ node }: any) {
     return (
       <div className="ml-6 mt-2">
@@ -157,11 +234,18 @@ export default function Warehouse() {
     {
       field: "action",
       headerName: "Thao tác",
-      width: 220,
+      width: 300,
       sortable: false,
       filterable: false,
       renderCell: (params) => (
         <Box sx={{ display: "flex", gap: 1 }}>
+          <Button
+            onClick={() => openDetails(params.row.raw)}
+            size="small"
+            variant="outlined"
+          >
+            Chi tiết
+          </Button>
           <Button
             onClick={() => openEdit(params.row.raw)}
             size="small"
@@ -238,6 +322,65 @@ export default function Warehouse() {
           </div>
         )}
       </div>
+
+      <Dialog
+        open={detailWarehouse !== null}
+        onClose={() => setDetailWarehouse(null)}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle>
+          Số lượng khí tài/vũ khí hiện tại · {detailWarehouse?.name}
+        </DialogTitle>
+        <DialogContent dividers>
+          {detailsLoading ? (
+            <p className="py-6 text-center text-slate-500">Đang tải dữ liệu...</p>
+          ) : detailsError ? (
+            <p className="py-6 text-center text-rose-600">
+              Không tải được chi tiết số lượng khí tài.
+            </p>
+          ) : inventoryByProduct.length === 0 ? (
+            <p className="py-6 text-center text-slate-500">
+              Đầu mối này hiện không có khí tài trong kho.
+            </p>
+          ) : (
+            <TableContainer>
+              <Table size="small" aria-label="Số lượng khí tài theo loại">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Loại khí tài/vũ khí</TableCell>
+                    <TableCell align="right">Số lượng hiện tại</TableCell>
+                    <TableCell align="right">Thao tác</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {inventoryByProduct.map((item) => (
+                    <TableRow key={item.productId}>
+                      <TableCell>{item.productName}</TableCell>
+                      <TableCell align="right">{item.quantity}</TableCell>
+                      <TableCell align="right">
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          onClick={() => {
+                            setDetailWarehouse(null);
+                            navigate(`/products/${item.productId}`);
+                          }}
+                        >
+                          Xem chi tiết
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDetailWarehouse(null)}>Đóng</Button>
+        </DialogActions>
+      </Dialog>
 
       {open && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center">

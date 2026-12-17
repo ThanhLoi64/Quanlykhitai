@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import api from "../api/api";
 import qbz95 from "../assets/img-weapons-qbz95.webp";
@@ -32,6 +32,37 @@ function isAmmunition(product: any) {
 }
 
 const categoryOrder = ["vũ khí", "trang bị", "khí tài", "đạn dược", "quân cụ"];
+const CURRENT_ACCOUNT_VALUE = "current";
+const productOrigins = [
+  "Việt Nam",
+  "Liên Xô",
+  "Nga",
+  "Trung Quốc",
+  "Việt Nam SC",
+];
+const CUSTOM_ORIGIN = "__custom_origin__";
+
+function isKnownOrigin(origin: string) {
+  const normalizedOrigin = origin.trim().toLocaleLowerCase("vi");
+  return productOrigins.some(
+    (option) => option.toLocaleLowerCase("vi") === normalizedOrigin,
+  );
+}
+
+function categoryKey(name?: string | null) {
+  return name?.trim().toLocaleLowerCase("vi") || "";
+}
+
+function getCurrentUsername() {
+  try {
+    const user = JSON.parse(localStorage.getItem("user") || "null") as {
+      username?: string;
+    } | null;
+    return user?.username || "Tài khoản hiện tại";
+  } catch {
+    return "Tài khoản hiện tại";
+  }
+}
 
 function sortCategories(items: any[]) {
   return [...items].sort((left, right) => {
@@ -48,11 +79,60 @@ function sortCategories(items: any[]) {
   });
 }
 
-export default function Products() {
-  const [products, setProducts] = useState<any[]>([]);
-  const [categories, setCategories] = useState<any[]>([]);
+type ProductVariantForm = {
+  id?: number;
+  classification: string;
+  origin: string;
+  originMode: "preset" | "custom";
+  note: string;
+};
 
-  const [deleteId, setDeleteId] = useState<number | null>(null);
+type ProductRecord = {
+  id: number;
+  name: string;
+  unit: string;
+  categoryId: number;
+  tenantId?: number;
+  category?: { id?: number; name?: string | null } | null;
+  tenantName?: string;
+  isChildAccount?: boolean;
+  classification?: string | null;
+  quantity?: number;
+  storageLocation?: string | null;
+  note?: string | null;
+  origin?: string | null;
+  usageHistory?: string | null;
+  documents?: string | null;
+  image?: string | null;
+  imageFileId?: string | null;
+};
+
+type ProductGroup = ProductRecord & {
+  variants: ProductRecord[];
+};
+
+function createEmptyVariant(): ProductVariantForm {
+  return {
+    classification: "",
+    origin: "",
+    originMode: "preset",
+    note: "",
+  };
+}
+
+export default function Products() {
+  const [products, setProducts] = useState<ProductRecord[]>([]);
+  const [categories, setCategories] = useState<any[]>([]);
+  const [childAccounts, setChildAccounts] = useState<
+    { tenantId: number; tenantName?: string; usernames: string[] }[]
+  >([]);
+  const [selectedAccount, setSelectedAccount] = useState(
+    CURRENT_ACCOUNT_VALUE,
+  );
+
+  const [deleteIds, setDeleteIds] = useState<number[]>([]);
+  const [deletedVariantIds, setDeletedVariantIds] = useState<number[]>([]);
+  const [variantToRemoveIndex, setVariantToRemoveIndex] = useState<number | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
 
   const [openModal, setOpenModal] = useState(false);
@@ -68,7 +148,7 @@ export default function Products() {
   const [isTransferring, setIsTransferring] = useState(false);
 
   // Tab đang được chọn
-  const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedProducts, setSelectedProducts] = useState<GridRowSelectionModel>({
     type: "include",
     ids: new Set(),
@@ -79,13 +159,11 @@ export default function Products() {
   const [form, setForm] = useState({
     name: "",
     unit: "",
-    classification: "",
     storageLocation: "",
-    note: "",
-    origin: "",
     usageHistory: "",
     documents: "",
     categoryId: 0,
+    variants: [createEmptyVariant()],
   });
 
   // =========================
@@ -94,10 +172,19 @@ export default function Products() {
 
   async function load() {
     try {
-      const [productRes, categoryRes, ammunitionRes] = await Promise.all([
-        api.get("/products"),
+      const [productRes, categoryRes, ammunitionRes, childSummaryRes] = await Promise.all([
+        api.get<ProductRecord[]>("/products"),
         api.get("/categories"),
         api.get("/ammunition"),
+        api.get<
+          Array<{
+            tenantId: number;
+            tenantName?: string;
+            accounts?: { username: string }[];
+            products: ProductRecord[];
+            ammunition?: Array<{ productId: number; quantity: number }>;
+          }>
+        >("/auth/child-weapon-summary"),
       ]);
 
       const ammunitionTotals = ammunitionRes.data.reduce(
@@ -109,20 +196,46 @@ export default function Products() {
         {},
       );
 
-      setProducts(
-        productRes.data.map((product: any) =>
-          isAmmunition(product)
-            ? { ...product, quantity: ammunitionTotals[product.id] || 0 }
-            : product,
-        ),
+      const currentProducts = productRes.data.map((product) => ({
+        ...product,
+        tenantName: "Đơn vị hiện tại",
+        isChildAccount: false,
+        ...(isAmmunition(product)
+          ? { quantity: ammunitionTotals[product.id] || 0 }
+          : {}),
+      }));
+      const childProducts = childSummaryRes.data.flatMap((child) => {
+        const childAmmunitionTotals = (child.ammunition || []).reduce(
+          (totals: Record<number, number>, item) => {
+            totals[item.productId] =
+              (totals[item.productId] || 0) + Number(item.quantity || 0);
+            return totals;
+          },
+          {},
+        );
+        return child.products.map((product) => ({
+          ...product,
+          tenantId: child.tenantId,
+          tenantName: child.tenantName || `Đơn vị ${child.tenantId}`,
+          isChildAccount: true,
+          ...(isAmmunition(product)
+            ? { quantity: childAmmunitionTotals[product.id] || 0 }
+            : {}),
+        }));
+      });
+
+      setProducts([...currentProducts, ...childProducts]);
+      setChildAccounts(
+        childSummaryRes.data.map(({ tenantId, tenantName, accounts }) => ({
+          tenantId,
+          tenantName,
+          usernames: (accounts || [])
+            .map((account) => account.username)
+            .filter(Boolean),
+        })),
       );
       const orderedCategories = sortCategories(categoryRes.data);
       setCategories(orderedCategories);
-      setSelectedCategory((current) =>
-        orderedCategories.some((category: any) => category.id === current)
-          ? current
-          : (orderedCategories[0]?.id ?? null),
-      );
     } catch (error) {
       toast.error("Không thể tải dữ liệu");
     }
@@ -132,14 +245,93 @@ export default function Products() {
     load();
   }, []);
 
+  const accountProducts = useMemo(
+    () =>
+      products.filter((product) =>
+        selectedAccount === CURRENT_ACCOUNT_VALUE
+          ? !product.isChildAccount
+          : product.isChildAccount &&
+            String(product.tenantId) === selectedAccount,
+      ),
+    [products, selectedAccount],
+  );
+
+  const displayCategories = useMemo(() => {
+    const categoryNames = new Map<string, { name: string }>();
+    for (const category of [
+      ...(selectedAccount === CURRENT_ACCOUNT_VALUE ? categories : []),
+      ...accountProducts.map((product) => product.category).filter(Boolean),
+    ]) {
+      const key = categoryKey(category.name);
+      if (key && !categoryNames.has(key)) {
+        categoryNames.set(key, { name: category.name });
+      }
+    }
+
+    return sortCategories([...categoryNames.entries()].map(([key, category]) => ({
+      ...category,
+      key,
+    })));
+  }, [accountProducts, categories, selectedAccount]);
+
+  useEffect(() => {
+    setSelectedCategory((current) =>
+      displayCategories.some((category: any) => category.key === current)
+        ? current
+        : (displayCategories[0]?.key ?? null),
+    );
+  }, [displayCategories]);
+
   // =========================
   // FILTER PRODUCTS
   // =========================
 
-  const filteredProducts = products.filter(
-    (product) => product.categoryId === selectedCategory,
+  const groupedProducts = useMemo<ProductGroup[]>(() => {
+    const groups = new Map<string, ProductGroup>();
+
+    for (const product of accountProducts) {
+      const key = JSON.stringify([
+        product.tenantId,
+        product.categoryId,
+        product.name.trim().toLocaleLowerCase("vi"),
+      ]);
+      const group = groups.get(key);
+
+      if (group) {
+        group.variants.push(product);
+        group.quantity =
+          (Number(group.quantity) || 0) + (Number(product.quantity) || 0);
+        if (!group.image && product.image) {
+          group.image = product.image;
+          group.imageFileId = product.imageFileId;
+        }
+      } else {
+        groups.set(key, {
+          ...product,
+          quantity: Number(product.quantity) || 0,
+          variants: [product],
+        });
+      }
+    }
+
+    return Array.from(groups.values()).map((group) => ({
+      ...group,
+      classification:
+        group.variants.length > 1
+          ? `${group.variants.length} biến thể`
+          : group.variants[0]?.classification,
+    }));
+  }, [accountProducts]);
+  const filteredProducts = groupedProducts.filter(
+    (product) => categoryKey(product.category?.name) === selectedCategory,
   );
-  const selectedProductIds = [...selectedProducts.ids].map(Number);
+  const selectedGroupIds = new Set([...selectedProducts.ids].map(Number));
+  const selectedProductIds = groupedProducts
+    .filter(
+      (group) =>
+        !group.isChildAccount && selectedGroupIds.has(group.id),
+    )
+    .flatMap((group) => group.variants.map((variant) => variant.id));
 
   async function openProductTransferDialog() {
     if (selectedProductIds.length === 0 || isLoadingRecipients) return;
@@ -194,6 +386,8 @@ export default function Products() {
 
   function openCreate() {
     setEditId(null);
+    setDeletedVariantIds([]);
+    setVariantToRemoveIndex(null);
     setImageFile(null);
     setImagePreview(null);
     setModalTab("Thông tin chung");
@@ -201,13 +395,14 @@ export default function Products() {
     setForm({
       name: "",
       unit: "",
-      classification: "",
       storageLocation: "",
-      note: "",
-      origin: "",
       usageHistory: "",
       documents: "",
-      categoryId: selectedCategory ?? 0,
+      categoryId:
+        categories.find(
+          (category) => categoryKey(category.name) === selectedCategory,
+        )?.id ?? 0,
+      variants: [createEmptyVariant()],
     });
 
     setOpenModal(true);
@@ -219,6 +414,8 @@ export default function Products() {
 
   function openEdit(row: any) {
     setEditId(row.id);
+    setDeletedVariantIds([]);
+    setVariantToRemoveIndex(null);
     setImageFile(null);
     setImagePreview(row.image || null);
     setModalTab("Thông tin chung");
@@ -226,16 +423,57 @@ export default function Products() {
     setForm({
       name: row.name,
       unit: row.unit,
-      classification: row.classification || "",
       storageLocation: row.storageLocation || "",
-      note: row.note || "",
-      origin: row.origin || "",
       usageHistory: row.usageHistory || "",
       documents: row.documents || "",
       categoryId: row.categoryId,
+      variants: row.variants.map((variant: ProductRecord) => ({
+        id: variant.id,
+        classification: variant.classification || "",
+        origin: variant.origin || "",
+        originMode:
+          variant.origin && !isKnownOrigin(variant.origin) ? "custom" : "preset",
+        note: variant.note || "",
+      })),
     });
 
     setOpenModal(true);
+  }
+
+  function addVariant() {
+    setForm((current) => ({
+      ...current,
+      variants: [...current.variants, createEmptyVariant()],
+    }));
+  }
+
+  function requestRemoveVariant(index: number) {
+    if (form.variants[index]?.id) {
+      setVariantToRemoveIndex(index);
+      return;
+    }
+
+    setForm((current) => ({
+      ...current,
+      variants: current.variants.filter((_, variantIndex) => variantIndex !== index),
+    }));
+  }
+
+  function confirmRemoveVariant() {
+    if (variantToRemoveIndex === null) return;
+
+    const variant = form.variants[variantToRemoveIndex];
+    const variantId = variant?.id;
+    if (typeof variantId === "number") {
+      setDeletedVariantIds((current) => [...current, variantId]);
+    }
+    setForm((current) => ({
+      ...current,
+      variants: current.variants.filter(
+        (_, index) => index !== variantToRemoveIndex,
+      ),
+    }));
+    setVariantToRemoveIndex(null);
   }
 
   // =========================
@@ -243,22 +481,27 @@ export default function Products() {
   // =========================
 
   async function remove() {
-    if (!deleteId || isDeleting) return;
+    if (deleteIds.length === 0 || isDeleting) return;
 
     setIsDeleting(true);
     const loadingToast = toast.loading("Đang xóa khí tài...");
     try {
-      await api.delete(`/products/${deleteId}`);
+      await api.delete("/products/variants", { data: { ids: deleteIds } });
 
       toast.dismiss(loadingToast);
       toast.success("Xóa thành công");
 
-      setDeleteId(null);
+      setDeleteIds([]);
 
       load();
-    } catch {
+    } catch (error: any) {
       toast.dismiss(loadingToast);
-      toast.error("Không thể xóa khí tài");
+      const message = error.response?.data?.message;
+      toast.error(
+        Array.isArray(message)
+          ? message.join("; ")
+          : message || "Không thể xóa khí tài",
+      );
     } finally {
       setIsDeleting(false);
     }
@@ -270,6 +513,10 @@ export default function Products() {
 
   async function saveProduct() {
     if (isSaving) return;
+    if (form.variants.length === 0) {
+      toast.error("Cần giữ lại ít nhất một biến thể");
+      return;
+    }
 
     let loadingToast: string | number | undefined;
 
@@ -282,13 +529,17 @@ export default function Products() {
       const data = new FormData();
       data.append("name", form.name);
       data.append("unit", form.unit);
-      data.append("classification", form.classification);
       data.append("storageLocation", form.storageLocation);
-      data.append("note", form.note);
-      data.append("origin", form.origin);
       data.append("usageHistory", form.usageHistory);
       data.append("documents", form.documents);
       data.append("categoryId", String(form.categoryId));
+      data.append(
+        "variants",
+        JSON.stringify(
+          form.variants.map(({ originMode, ...variant }) => variant),
+        ),
+      );
+      data.append("deletedVariantIds", JSON.stringify(deletedVariantIds));
       if (imageFile) data.append("image", imageFile);
 
       setIsSaving(true);
@@ -297,14 +548,14 @@ export default function Products() {
       );
 
       if (editId) {
-        await api.patch(`/products/${editId}`, data, {
+        await api.patch(`/products/${editId}/variants`, data, {
           headers: { "Content-Type": "multipart/form-data" },
         });
 
         toast.dismiss(loadingToast);
         toast.success("Cập nhật thành công");
       } else {
-        await api.post("/products", data, {
+        await api.post("/products/variants", data, {
           headers: { "Content-Type": "multipart/form-data" },
         });
 
@@ -358,38 +609,15 @@ export default function Products() {
     {
       field: "name",
       headerName: "Tên vũ khí - khí tài",
-      flex: 1,
-      minWidth: 220,
+      flex: 1.8,
+      minWidth: 400,
     },
 
-    {
-      field: "unit",
-      headerName: "Đơn vị tính",
-      flex: 1,
-      minWidth: 140,
-    },
-
-    {
-      field: "classification",
-      headerName: "Phân cấp",
-      flex: 1,
-    },
-
-    {
-      field: "quantity",
-      headerName: "Số lượng trong kho",
-      flex: 1,
-    },
-
-    {
-      field: "category",
-      headerName: "Danh mục",
-      flex: 1,
-
-      valueGetter: (_, row) => {
-        return row.category?.name || "";
-      },
-    },
+    // {
+    //   field: "classification",
+    //   headerName: "Phân cấp",
+    //   flex: 1,
+    // },
 
     {
       field: "action",
@@ -404,29 +632,46 @@ export default function Products() {
             size="small"
             variant="contained"
             color="info"
-            onClick={() => navigate(`/products/${params.row.id}`)}
+            onClick={() =>
+              navigate(`/products/${params.row.id}`, {
+                state: {
+                  product: params.row,
+                  readOnly: params.row.isChildAccount === true,
+                },
+              })
+            }
           >
             Chi tiết
           </Button>
 
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={<Edit />}
-            onClick={() => openEdit(params.row)}
-          >
-            Sửa
-          </Button>
+          {!params.row.isChildAccount && (
+            <>
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<Edit />}
+                onClick={() => openEdit(params.row)}
+              >
+                Sửa
+              </Button>
 
-          <Button
-            size="small"
-            color="error"
-            variant="contained"
-            startIcon={<Delete />}
-            onClick={() => setDeleteId(params.row.id)}
-          >
-            Xóa
-          </Button>
+              <Button
+                size="small"
+                color="error"
+                variant="contained"
+                startIcon={<Delete />}
+                onClick={() =>
+                  setDeleteIds(
+                    params.row.variants.map(
+                      (variant: ProductRecord) => variant.id,
+                    ),
+                  )
+                }
+              >
+                Xóa
+              </Button>
+            </>
+          )}
         </Stack>
       ),
     },
@@ -477,10 +722,15 @@ export default function Products() {
             onClick={openProductTransferDialog}
             disabled={selectedProductIds.length === 0 || isLoadingRecipients}
           >
-            {isLoadingRecipients ? "Đang tải..." : "Chuyển Khí tài"}
+            {isLoadingRecipients ? "Đang tải..." : "Chuyển danh mục"}
             {selectedProductIds.length > 0 && ` (${selectedProductIds.length})`}
           </Button>
-          <Button variant="contained" startIcon={<Add />} onClick={openCreate}>
+          <Button
+            variant="contained"
+            startIcon={<Add />}
+            onClick={openCreate}
+            disabled={selectedAccount !== CURRENT_ACCOUNT_VALUE}
+          >
             Thêm vũ khí - khí tài
           </Button>
         </Stack>
@@ -490,6 +740,8 @@ export default function Products() {
       <Card sx={{ mb: 2 }}>
         <Box
           sx={{
+            display: "flex",
+            alignItems: "center",
             borderBottom: 1,
             borderColor: "divider",
           }}
@@ -501,22 +753,55 @@ export default function Products() {
             }}
             variant="scrollable"
             scrollButtons="auto"
+            sx={{ flex: 1, minWidth: 0 }}
           >
             {/* CÁC DANH MỤC */}
-            {categories.map((category) => {
-              const count = products.filter(
-                (product) => product.categoryId === category.id,
+            {displayCategories.map((category: any) => {
+              const count = groupedProducts.filter(
+                (product) =>
+                  categoryKey(product.category?.name) === category.key,
               ).length;
 
               return (
                 <Tab
-                  key={category.id}
-                  value={category.id}
+                  key={category.key}
+                  value={category.key}
                   label={`${category.name} (${count})`}
                 />
               );
             })}
           </Tabs>
+            <p className="px-2 mb-1 text-lg font-semibold text-slate-700">
+                Chọn tài khoản hiển thị
+              </p>
+          {childAccounts.length > 0 && (
+            <select
+              aria-label="Chọn tài khoản hiển thị"
+              className="mr-3 shrink-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+              value={selectedAccount}
+              onChange={(event) => {
+                setSelectedAccount(event.target.value);
+                setSelectedProducts({
+                  type: "include",
+                  ids: new Set(),
+                });
+              }}
+            >
+            
+              <option value={CURRENT_ACCOUNT_VALUE}>
+                {getCurrentUsername()}
+              </option>
+              
+              {childAccounts.map((account) => (
+                <option key={account.tenantId} value={String(account.tenantId)}>
+                  {account.usernames.join(", ") ||
+                    account.tenantName ||
+                    `Đơn vị ${account.tenantId}`}
+                </option>
+              ))}
+              
+            </select>
+          )}
         </Box>
       </Card>
 
@@ -537,6 +822,7 @@ export default function Products() {
               keepNonExistentRowsSelected
               rowSelectionModel={selectedProducts}
               onRowSelectionModelChange={setSelectedProducts}
+              isRowSelectable={(params) => !params.row.isChildAccount}
               pageSizeOptions={[5, 10, 20, 50]}
               initialState={{
                 pagination: {
@@ -558,10 +844,10 @@ export default function Products() {
         maxWidth="sm"
         fullWidth
       >
-        <DialogTitle>Chuyển Khí tài sang đơn vị khác</DialogTitle>
+        <DialogTitle>Chuyển Danh mục sang đơn vị khác</DialogTitle>
         <DialogContent>
           <Typography sx={{ mb: 2 }}>
-            Đã chọn {selectedProductIds.length} Khí tài để chuyển. Vui lòng chọn tài khoản nhận.    
+            Đã chọn {selectedProductIds.length} Danh mục để chuyển. Vui lòng chọn tài khoản nhận.    
           </Typography>
           <select
             className="w-full rounded border p-2"
@@ -636,7 +922,7 @@ export default function Products() {
               <>
                 <input
                   className="border p-2 rounded"
-                  placeholder="Tên vũ khí"
+                  placeholder="Tên vũ khí - khí tài - đạn dược"
                   value={form.name}
                   onChange={(e) =>
                     setForm({
@@ -648,24 +934,12 @@ export default function Products() {
 
                 <input
                   className="border p-2 rounded"
-                  placeholder="Đơn vị"
+                  placeholder="Đơn vị tính"
                   value={form.unit}
                   onChange={(e) =>
                     setForm({
                       ...form,
                       unit: e.target.value,
-                    })
-                  }
-                />
-
-                <input
-                  className="border p-2 rounded"
-                  placeholder="Phân cấp"
-                  value={form.classification}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      classification: e.target.value,
                     })
                   }
                 />
@@ -689,29 +963,148 @@ export default function Products() {
                   ))}
                 </select>
 
-                <textarea
-                  className="border p-2 rounded"
-                  placeholder="Ghi chú"
-                  value={form.note}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      note: e.target.value,
-                    })
-                  }
-                />
-
-                <input
-                  className="border p-2 rounded"
-                  placeholder="Xuất xứ"
-                  value={form.origin}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      origin: e.target.value,
-                    })
-                  }
-                />
+                <Box sx={{ display: "grid", gap: 1.5 }}>
+                  <Stack
+                    direction="row"
+                    sx={{
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <Typography sx={{ fontWeight: 700 }}>
+                      Các biến thể
+                    </Typography>
+                    <Button
+                      size="small"
+                      startIcon={<Add />}
+                      onClick={addVariant}
+                    >
+                      Thêm biến thể
+                    </Button>
+                  </Stack>
+                  {form.variants.map((variant, index) => (
+                    <Box
+                      key={variant.id ?? `new-${index}`}
+                      sx={{
+                        display: "grid",
+                        gap: 1,
+                        border: "1px solid",
+                        borderColor: "divider",
+                        borderRadius: 1,
+                        p: 1.5,
+                      }}
+                    >
+                      <Stack
+                        direction="row"
+                        sx={{
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                        }}
+                      >
+                        <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                          Biến thể {index + 1}
+                        </Typography>
+                        <Button
+                          size="small"
+                          color="error"
+                          startIcon={<Delete />}
+                          onClick={() => requestRemoveVariant(index)}
+                          disabled={form.variants.length === 1}
+                        >
+                          Xóa
+                        </Button>
+                      </Stack>
+                      <input
+                        className="border p-2 rounded"
+                        placeholder="Phân cấp"
+                        value={variant.classification}
+                        onChange={(event) =>
+                          setForm({
+                            ...form,
+                            variants: form.variants.map((item, itemIndex) =>
+                              itemIndex === index
+                                ? { ...item, classification: event.target.value }
+                                : item,
+                            ),
+                          })
+                        }
+                      />
+                      <select
+                        className="border p-2 rounded"
+                        aria-label={`Xuất xứ biến thể ${index + 1}`}
+                        value={
+                          variant.originMode === "custom"
+                            ? CUSTOM_ORIGIN
+                            : variant.origin
+                        }
+                        onChange={(event) =>
+                          setForm({
+                            ...form,
+                            variants: form.variants.map((item, itemIndex) =>
+                              itemIndex === index
+                                ? event.target.value === CUSTOM_ORIGIN
+                                  ? {
+                                      ...item,
+                                      origin:
+                                        item.originMode === "custom"
+                                          ? item.origin
+                                          : "",
+                                      originMode: "custom",
+                                    }
+                                  : {
+                                      ...item,
+                                      origin: event.target.value,
+                                      originMode: "preset",
+                                    }
+                                : item,
+                            ),
+                          })
+                        }
+                      >
+                        <option value="">Chọn xuất xứ</option>
+                        {productOrigins.map((origin) => (
+                          <option key={origin} value={origin}>
+                            {origin}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_ORIGIN}>Tự nhập xuất xứ</option>
+                      </select>
+                      {variant.originMode === "custom" && (
+                        <input
+                          className="border p-2 rounded"
+                          aria-label={`Nhập xuất xứ biến thể ${index + 1}`}
+                          placeholder="Nhập xuất xứ mới"
+                          value={variant.origin}
+                          onChange={(event) =>
+                            setForm({
+                              ...form,
+                              variants: form.variants.map((item, itemIndex) =>
+                                itemIndex === index
+                                  ? { ...item, origin: event.target.value }
+                                  : item,
+                              ),
+                            })
+                          }
+                        />
+                      )}
+                      <textarea
+                        className="border p-2 rounded"
+                        placeholder="Phụ ghi"
+                        value={variant.note}
+                        onChange={(event) =>
+                          setForm({
+                            ...form,
+                            variants: form.variants.map((item, itemIndex) =>
+                              itemIndex === index
+                                ? { ...item, note: event.target.value }
+                                : item,
+                            ),
+                          })
+                        }
+                      />
+                    </Box>
+                  ))}
+                </Box>
 
                 {imagePreview && (
                   <img
@@ -773,17 +1166,41 @@ export default function Products() {
         </DialogActions>
       </Dialog>
 
+      <Dialog
+        open={variantToRemoveIndex !== null}
+        onClose={() => setVariantToRemoveIndex(null)}
+      >
+        <DialogTitle>Xóa biến thể</DialogTitle>
+        <DialogContent>
+          Biến thể sẽ bị xóa khỏi hệ thống khi bạn lưu thay đổi. Bạn có chắc
+          muốn tiếp tục?
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setVariantToRemoveIndex(null)}>Hủy</Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={confirmRemoveVariant}
+          >
+            Xác nhận xóa
+          </Button>
+        </DialogActions>
+      </Dialog>
+
       {/* =========================
           DELETE MODAL
       ========================= */}
 
-      <Dialog open={deleteId !== null} onClose={() => setDeleteId(null)}>
-        <DialogTitle>Xóa khí tài</DialogTitle>
+      <Dialog open={deleteIds.length > 0} onClose={() => setDeleteIds([])}>
+        <DialogTitle>Xóa loại vũ khí</DialogTitle>
 
-        <DialogContent>Bạn có chắc muốn xóa khí tài này?</DialogContent>
+        <DialogContent>
+          Bạn có chắc muốn xóa toàn bộ {deleteIds.length} biến thể của loại vũ khí
+          này?
+        </DialogContent>
 
         <DialogActions>
-          <Button onClick={() => setDeleteId(null)}>Hủy</Button>
+          <Button onClick={() => setDeleteIds([])}>Hủy</Button>
 
           <Button
             color="error"

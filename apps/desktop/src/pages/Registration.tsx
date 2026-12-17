@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import api from "../api/api";
 import { toast } from "sonner";
+import * as XLSX from "xlsx";
 import {
   Autocomplete,
   Avatar,
@@ -15,11 +16,17 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import qbz95 from "../assets/img-weapons-qbz95.webp";
 import {
   DataGrid,
   type GridColDef,
   type GridPaginationModel,
 } from "@mui/x-data-grid";
+import {
+  productOriginKey,
+  productTypeKey,
+} from "../utils/productVariantLabel";
+import { downloadRegistrationTemplate } from "../utils/excelTemplates";
 
 const accessoryOptions = [
   "Cán thông nòng",
@@ -48,6 +55,41 @@ const militaryEquipmentOptions = [
   "Kìm bấm kíp",
 ];
 
+function variantOptionLabel(
+  product: { id: number; classification?: string | null },
+  classCounts: Map<string, number>,
+) {
+  const classification = product.classification?.trim() || "Chưa phân cấp";
+  return (classCounts.get(product.classification?.trim() || "") || 0) > 1
+    ? `${classification} (Mã ${product.id})`
+    : classification;
+}
+
+function normalizeImportText(value: unknown) {
+  return String(value ?? "")
+    .trim()
+    .toLocaleLowerCase("vi")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d");
+}
+
+function normalizeImportHeader(value: string) {
+  return normalizeImportText(value).replace(/[^a-z0-9]/g, "");
+}
+
+function getImportErrorMessage(error: unknown) {
+  const response = (
+    error as {
+      response?: { data?: { message?: string | string[] } };
+    }
+  )?.response;
+  const message = response?.data?.message;
+  if (Array.isArray(message)) return message.join(", ");
+  if (message) return message;
+  return error instanceof Error ? error.message : "Lỗi không xác định";
+}
+
 export default function Registration() {
   const [owners, setOwners] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
@@ -62,9 +104,19 @@ export default function Registration() {
   });
   const formOptionsLoaded = useRef(false);
   const formOptionsRequest = useRef<Promise<void> | null>(null);
+  const formOptionsRef = useRef<{
+    owners: any[];
+    products: any[];
+    inventories: any[];
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [openImportMenu, setOpenImportMenu] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
 
   const [ownerId, setOwnerId] = useState("");
   const [productId, setProductId] = useState("");
+  const [productTypeSelection, setProductTypeSelection] = useState("");
+  const [productOriginSelection, setProductOriginSelection] = useState("");
   const [detailId, setDetailId] = useState("");
   const [accessory, setAccessory] = useState<string[]>([]);
   const [equipment, setEquipment] = useState<string[]>([]);
@@ -79,6 +131,62 @@ export default function Registration() {
     number | null
   >(null);
 
+  const productTypes = useMemo(() => {
+    const types = new Map<
+      string,
+      { key: string; name: string; categoryName?: string }
+    >();
+    for (const product of products) {
+      const key = productTypeKey(product);
+      if (!types.has(key)) {
+        types.set(key, {
+          key,
+          name: product.name,
+          categoryName: product.category?.name,
+        });
+      }
+    }
+    return [...types.values()];
+  }, [products]);
+
+  const selectedTypeProducts = products.filter(
+    (product) => productTypeKey(product) === productTypeSelection,
+  );
+  const productOrigins = [
+    ...new Map(
+      selectedTypeProducts.map((product) => [
+        productOriginKey(product.origin),
+        {
+          key: productOriginKey(product.origin),
+          origin: product.origin?.trim() || null,
+        },
+      ]),
+    ).values(),
+  ];
+  const variantOptions = selectedTypeProducts.filter(
+    (product) =>
+      productOriginKey(product.origin) === productOriginSelection,
+  );
+  const variantClassCounts = new Map<string, number>();
+  for (const product of variantOptions) {
+    const classification = product.classification?.trim() || "";
+    variantClassCounts.set(
+      classification,
+      (variantClassCounts.get(classification) || 0) + 1,
+    );
+  }
+
+  useEffect(() => {
+    if (!productId) return;
+    const selectedProduct = products.find(
+      (product) => String(product.id) === productId,
+    );
+    if (!selectedProduct) return;
+
+    setProductTypeSelection(productTypeKey(selectedProduct));
+    setProductOriginSelection(productOriginKey(selectedProduct.origin));
+  }, [productId, products]);
+
   function loadFormOptions(): Promise<void> {
     if (formOptionsLoaded.current) return Promise.resolve();
     if (formOptionsRequest.current) return formOptionsRequest.current;
@@ -86,6 +194,7 @@ export default function Registration() {
     const request = api
       .get("/registrations/options")
       .then(({ data }) => {
+        formOptionsRef.current = data;
         setOwners(data.owners);
         setProducts(data.products);
         setInventories(data.inventories);
@@ -103,6 +212,194 @@ export default function Registration() {
     return request;
   }
 
+  async function downloadTemplate() {
+    try {
+      await loadFormOptions();
+      if (!formOptionsRef.current) return;
+      await downloadRegistrationTemplate(formOptionsRef.current);
+    } catch (error) {
+      toast.error(`Không thể tạo file mẫu: ${getImportErrorMessage(error)}`);
+    }
+  }
+
+  async function handleImport(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setIsImporting(true);
+    try {
+      await loadFormOptions();
+      const options = formOptionsRef.current;
+      if (!options) return;
+
+      const workbook = XLSX.read(await file.arrayBuffer());
+      const firstSheetName = workbook.SheetNames[0];
+      const sheet = firstSheetName ? workbook.Sheets[firstSheetName] : null;
+      if (!sheet) {
+        toast.error("File Excel không có trang tính dữ liệu");
+        return;
+      }
+
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+        defval: "",
+        raw: true,
+      });
+      const rows = rawRows
+        .filter((row) =>
+          Object.values(row).some((value) => String(value).trim()),
+        )
+        .map((row) => {
+          const valuesByHeader = new Map(
+            Object.entries(row).map(([header, value]) => [
+              normalizeImportHeader(header),
+              value,
+            ]),
+          );
+          const readCell = (...headers: string[]) => {
+            for (const header of headers) {
+              const value = valuesByHeader.get(normalizeImportHeader(header));
+              if (value !== undefined && String(value).trim()) {
+                return String(value).trim();
+              }
+            }
+            return "";
+          };
+
+          return {
+            ownerName: readCell("Người sử dụng", "Họ tên", "Tên quân nhân"),
+            department: readCell("Đơn vị"),
+            productName: readCell(
+              "Loại súng / khí tài",
+              "Loại khí tài",
+              "Tên khí tài",
+            ),
+            categoryName: readCell("Danh mục"),
+            origin: readCell("Xuất xứ"),
+            classification: readCell("Biến thể / phân cấp", "Biến thể", "Phân cấp"),
+            serialNumber: readCell("Số hiệu", "Serial", "Serial Number"),
+            accessory: readCell("Phụ tùng", "Phụ kiện"),
+            equipment: readCell("Trang bị", "Trang bị kèm theo"),
+            militaryEquipment: readCell("Quân cụ"),
+          };
+        });
+
+      if (rows.length === 0) {
+        toast.error("File Excel không có dòng dữ liệu để nhập");
+        return;
+      }
+
+      const usedDetailIds = new Set<number>();
+      const failures: Array<{ row: number; message: string }> = [];
+      let created = 0;
+
+      for (const [index, row] of rows.entries()) {
+        try {
+          if (!row.ownerName) {
+            throw new Error("Thiếu người sử dụng");
+          }
+          if (!row.serialNumber) {
+            throw new Error("Thiếu số hiệu");
+          }
+
+          const matchingOwners = options.owners.filter(
+            (owner) =>
+              (normalizeImportText(owner.fullName) ===
+                normalizeImportText(row.ownerName) ||
+                String(owner.id) === row.ownerName) &&
+              (!row.department ||
+                normalizeImportText(owner.department) ===
+                  normalizeImportText(row.department)),
+          );
+          if (matchingOwners.length !== 1) {
+            throw new Error(
+              matchingOwners.length === 0
+                ? `Không tìm thấy người sử dụng "${row.ownerName}"`
+                : `Người sử dụng "${row.ownerName}" bị trùng; hãy điền đúng đơn vị`,
+            );
+          }
+
+          const serialMatches = options.inventories.filter(
+            (inventory) =>
+              normalizeImportText(inventory.serialNumber) ===
+              normalizeImportText(row.serialNumber),
+          );
+          const matchingInventories = serialMatches.filter((inventory) => {
+            const product = options.products.find(
+              (item) => item.id === inventory.productId,
+            );
+            return (
+              product &&
+              (!row.productName ||
+                normalizeImportText(product.name) ===
+                  normalizeImportText(row.productName)) &&
+              (!row.categoryName ||
+                normalizeImportText(product.category?.name) ===
+                  normalizeImportText(row.categoryName)) &&
+              (!row.origin ||
+                normalizeImportText(product.origin) ===
+                  normalizeImportText(row.origin)) &&
+              (!row.classification ||
+                normalizeImportText(product.classification) ===
+                  normalizeImportText(row.classification))
+            );
+          });
+
+          if (matchingInventories.length !== 1) {
+            throw new Error(
+              matchingInventories.length === 0
+                ? `Không tìm thấy số hiệu "${row.serialNumber}" trong kho hoặc thông tin khí tài không khớp`
+                : `Số hiệu "${row.serialNumber}" bị trùng; hãy bổ sung loại khí tài và danh mục`,
+            );
+          }
+
+          const detail = matchingInventories[0];
+          if (usedDetailIds.has(detail.id)) {
+            throw new Error(`Số hiệu "${row.serialNumber}" bị lặp trong file`);
+          }
+
+          await api.post("/registrations", {
+            ownerId: matchingOwners[0].id,
+            detailId: detail.id,
+            accessory: row.accessory,
+            equipment: row.equipment,
+            militaryEquipment: row.militaryEquipment,
+          });
+          usedDetailIds.add(detail.id);
+          created += 1;
+        } catch (error) {
+          failures.push({
+            row: index + 2,
+            message: getImportErrorMessage(error),
+          });
+        }
+      }
+
+      if (created > 0) {
+        toast.success(`Đã nhập ${created}/${rows.length} đăng ký`);
+        formOptionsLoaded.current = false;
+        formOptionsRef.current = null;
+        setLoading(true);
+        setReloadVersion((version) => version + 1);
+      }
+      if (failures.length > 0) {
+        const summary = failures
+          .slice(0, 3)
+          .map((failure) => `Dòng ${failure.row}: ${failure.message}`)
+          .join("; ");
+        toast.error(
+          created === 0
+            ? `Không nhập được dữ liệu. ${summary}`
+            : `${failures.length} dòng chưa nhập được. ${summary}`,
+        );
+      }
+    } catch (error) {
+      toast.error(`Không thể đọc file Excel: ${getImportErrorMessage(error)}`);
+    } finally {
+      setIsImporting(false);
+      event.target.value = "";
+    }
+  }
+
   const availableInventories = inventories.filter(
     (item) =>
       item.productId === Number(productId) && item.status === "IN_STOCK",
@@ -111,6 +408,8 @@ export default function Registration() {
   function resetForm() {
     setOwnerId("");
     setProductId("");
+    setProductTypeSelection("");
+    setProductOriginSelection("");
     setDetailId("");
     setAccessory([]);
     setEquipment([]);
@@ -214,6 +513,7 @@ export default function Registration() {
       await api.delete(`/registrations/${id}`);
       toast.success("thu hồi đăng ký thành công");
       formOptionsLoaded.current = false;
+      formOptionsRef.current = null;
       if (registrations.length === 1 && paginationModel.page > 0) {
         setLoading(true);
         setPaginationModel((current) => ({
@@ -314,6 +614,7 @@ export default function Registration() {
 
       closeModal();
       formOptionsLoaded.current = false;
+      formOptionsRef.current = null;
       setLoading(true);
       setPaginationModel((current) => ({ ...current, page: 0 }));
       setReloadVersion((version) => version + 1);
@@ -362,9 +663,56 @@ export default function Registration() {
     <div className="p-6">
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold">Đăng ký khí tài cá nhân</h1>
-        <Button variant="contained" onClick={openModal}>
-          Thêm đăng ký
-        </Button>
+        <div className="flex items-center gap-3">
+          <div className="relative">
+            <button
+              type="button"
+              disabled={isImporting}
+              onClick={() => setOpenImportMenu(!openImportMenu)}
+              className="flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-white shadow hover:bg-green-700 disabled:opacity-60"
+            >
+              {isImporting ? "Đang nhập Excel..." : "📥 Import Excel"}
+              <span className="text-xs">▼</span>
+            </button>
+
+            {openImportMenu && (
+              <div className="absolute right-0 mt-2 w-60 rounded-lg border bg-white shadow-lg z-50">
+                <button
+                  type="button"
+                  disabled={isImporting}
+                  onClick={() => {
+                    fileInputRef.current?.click();
+                    setOpenImportMenu(false);
+                  }}
+                  className="w-full text-left px-4 py-3 hover:bg-gray-100 disabled:opacity-60"
+                >
+                  📂 Chọn file để import
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void downloadTemplate();
+                    setOpenImportMenu(false);
+                  }}
+                  className="w-full text-left px-4 py-3 hover:bg-gray-100 border-t"
+                >
+                  📄 Tải mẫu đăng ký khí tài
+                </button>
+              </div>
+            )}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.xls"
+              className="hidden"
+              onChange={handleImport}
+            />
+          </div>
+          <Button variant="contained" onClick={openModal}>
+            Thêm đăng ký
+          </Button>
+        </div>
       </div>
 
       <Dialog open={open} onClose={closeModal} fullWidth maxWidth="md">
@@ -374,30 +722,41 @@ export default function Registration() {
         <DialogContent>
           <div className="grid grid-cols-2 gap-5 mt-3">
             <div>
-              <label className="text-sm">Người sử dụng</label>
+              <label className="text-sm">Loại súng / khí tài</label>
               <Autocomplete
-                options={owners}
-                value={owners.find((o) => String(o.id) === ownerId) || null}
-                onChange={(_, newValue) =>
-                  setOwnerId(newValue ? String(newValue.id) : "")
+                options={productTypes}
+                value={
+                  productTypes.find(
+                    (productType) =>
+                      productType.key === productTypeSelection,
+                  ) || null
                 }
+                onChange={(_, newValue) => {
+                  setProductTypeSelection(newValue?.key || "");
+                  setProductOriginSelection("");
+                  setProductId("");
+                  setDetailId("");
+                }}
                 getOptionLabel={(option) =>
-                  option?.fullName
-                    ? `${option.fullName} - ${option.position || ""}`
-                    : ""
+                  `${option?.name || ""}${
+                    option?.categoryName ? ` (${option.categoryName})` : ""
+                  }`
                 }
-                isOptionEqualToValue={(option, value) => option.id === value.id}
+                isOptionEqualToValue={(option, value) =>
+                  option.key === value.key
+                }
                 renderOption={(props, option) => (
-                  <li {...props} key={option.id}>
-                    {option?.fullName
-                      ? `${option.fullName} - ${option.position || ""}`
+                  <li {...props} key={option.key}>
+                    {option.name}
+                    {option.categoryName
+                      ? ` (${option.categoryName})`
                       : ""}
                   </li>
                 )}
                 renderInput={(params) => (
                   <TextField
                     {...params}
-                    placeholder="Chọn người sử dụng"
+                    placeholder="Chọn loại súng / khí tài"
                     size="small"
                   />
                 )}
@@ -406,29 +765,65 @@ export default function Registration() {
             </div>
 
             <div>
-              <label className="text-sm">Loại vũ khí</label>
+              <label className="text-sm">Xuất xứ</label>
               <Autocomplete
-                options={products}
-                value={products.find((p) => String(p.id) === productId) || null}
+                options={productOrigins}
+                value={
+                  productOrigins.find(
+                    (origin) => origin.key === productOriginSelection,
+                  ) || null
+                }
                 onChange={(_, newValue) => {
-                  setProductId(newValue ? String(newValue.id) : "");
+                  setProductOriginSelection(newValue?.key || "");
+                  setProductId("");
                   setDetailId("");
                 }}
-                getOptionLabel={(option) => option?.name || ""}
-                isOptionEqualToValue={(option, value) => option.id === value.id}
-                renderOption={(props, option) => (
-                  <li {...props} key={option.id}>
-                    {option?.name || ""}
-                  </li>
-                )}
+                getOptionLabel={(option) =>
+                  option?.origin || "Không rõ xuất xứ"
+                }
+                isOptionEqualToValue={(option, value) =>
+                  option.key === value.key
+                }
                 renderInput={(params) => (
                   <TextField
                     {...params}
-                    placeholder="Chọn loại vũ khí"
+                    placeholder="Chọn xuất xứ"
                     size="small"
                   />
                 )}
                 fullWidth
+                disabled={!productTypeSelection}
+              />
+            </div>
+
+            <div>
+              <label className="text-sm">Biến thể / phân cấp</label>
+              <Autocomplete
+                options={variantOptions}
+                value={
+                  variantOptions.find(
+                    (variant) => String(variant.id) === productId,
+                  ) || null
+                }
+                onChange={(_, newValue) => {
+                  setProductId(newValue ? String(newValue.id) : "");
+                  setDetailId("");
+                }}
+                getOptionLabel={(option) =>
+                  variantOptionLabel(option, variantClassCounts)
+                }
+                isOptionEqualToValue={(option, value) =>
+                  option.id === value.id
+                }
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    placeholder="Chọn biến thể / phân cấp"
+                    size="small"
+                  />
+                )}
+                fullWidth
+                disabled={!productOriginSelection}
               />
             </div>
 
@@ -445,7 +840,9 @@ export default function Registration() {
                 }
                 onFocus={() => {
                   if (!productId) {
-                    toast.warning("Vui lòng chọn loại vũ khí trước");
+                    toast.warning(
+                      "Vui lòng chọn loại khí tài, xuất xứ và biến thể trước",
+                    );
                   }
                 }}
                 getOptionLabel={(option) => option?.serialNumber || ""}
@@ -514,6 +911,38 @@ export default function Registration() {
                   <TextField
                     {...params}
                     placeholder="Chọn quân cụ"
+                    size="small"
+                  />
+                )}
+                fullWidth
+              />
+            </div>
+
+            <div>
+              <label className="text-sm">Người sử dụng</label>
+              <Autocomplete
+                options={owners}
+                value={owners.find((o) => String(o.id) === ownerId) || null}
+                onChange={(_, newValue) =>
+                  setOwnerId(newValue ? String(newValue.id) : "")
+                }
+                getOptionLabel={(option) =>
+                  option?.fullName
+                    ? `${option.fullName} - ${option.position || ""}`
+                    : ""
+                }
+                isOptionEqualToValue={(option, value) => option.id === value.id}
+                renderOption={(props, option) => (
+                  <li {...props} key={option.id}>
+                    {option?.fullName
+                      ? `${option.fullName} - ${option.position || ""}`
+                      : ""}
+                  </li>
+                )}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    placeholder="Chọn người sử dụng"
                     size="small"
                   />
                 )}
@@ -590,20 +1019,65 @@ export default function Registration() {
                     />
                   </Stack>
                 </Box>
+
               </Box>
 
               <Box
                 sx={{
-                  display: "grid",
-                  gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                  display: "flex",
+                  flexDirection: { xs: "column", md: "row" },
+                  alignItems: "stretch",
                   gap: 2,
+                  p: 2,
+                  borderRadius: 3,
+                  border: 1,
+                  borderColor: "divider",
+                  bgcolor: "background.default",
                 }}
               >
                 <Box
                   sx={{
+                    width: { xs: "100%", md: 260 },
+                    minHeight: { xs: 180, md: 220 },
+                    flexShrink: 0,
+                    borderRadius: 2,
+                    border: 1,
+                    borderColor: "divider",
+                    bgcolor: "background.paper",
+                    display: "grid",
+                    placeItems: "center",
+                    overflow: "hidden",
+                  }}
+                >
+                  <img
+                    src={
+                      selectedRegistration.detail?.product?.image || qbz95
+                    }
+                    alt={
+                      selectedRegistration.detail?.product?.name ||
+                      "Ảnh loại vũ khí"
+                    }
+                    style={{
+                      width: "92%",
+                      height: "92%",
+                      objectFit: "contain",
+                    }}
+                  />
+                </Box>
+
+                <Box
+                  sx={{
+                    flex: 1,
+                    display: "grid",
+                    gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                    gap: 2,
+                  }}
+                >
+                <Box
+                  sx={{
                     p: 2,
                     borderRadius: 2,
-                    bgcolor: "background.default",
+                    bgcolor: "background.paper",
                     border: 1,
                     borderColor: "divider",
                   }}
@@ -623,7 +1097,7 @@ export default function Registration() {
                   sx={{
                     p: 2,
                     borderRadius: 2,
-                    bgcolor: "background.default",
+                    bgcolor: "background.paper",
                     border: 1,
                     borderColor: "divider",
                   }}
@@ -643,7 +1117,7 @@ export default function Registration() {
                   sx={{
                     p: 2,
                     borderRadius: 2,
-                    bgcolor: "background.default",
+                    bgcolor: "background.paper",
                     border: 1,
                     borderColor: "divider",
                   }}
@@ -665,7 +1139,7 @@ export default function Registration() {
                   sx={{
                     p: 2,
                     borderRadius: 2,
-                    bgcolor: "background.default",
+                    bgcolor: "background.paper",
                     border: 1,
                     borderColor: "divider",
                   }}
@@ -691,6 +1165,7 @@ export default function Registration() {
                     {formatStatus(selectedRegistration.detail?.status)}
                   </Typography>
                 </Box>
+                </Box>
               </Box>
 
               <Box
@@ -699,7 +1174,7 @@ export default function Registration() {
                   borderRadius: 3,
                   border: 1,
                   borderColor: "divider",
-                  bgcolor: "background.paper",
+                  bgcolor: "background.default",
                 }}
               >
                 <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>
@@ -719,7 +1194,7 @@ export default function Registration() {
                       sx={{
                         p: 2,
                         borderRadius: 2,
-                        bgcolor: "background.default",
+                        bgcolor: "background.paper",
                         border: "1px solid",
                         borderColor: "divider",
                       }}
@@ -741,7 +1216,7 @@ export default function Registration() {
                       sx={{
                         p: 2,
                         borderRadius: 2,
-                        bgcolor: "background.default",
+                        bgcolor: "background.paper",
                         border: "1px solid",
                         borderColor: "divider",
                       }}
@@ -763,7 +1238,7 @@ export default function Registration() {
                       sx={{
                         p: 2,
                         borderRadius: 2,
-                        bgcolor: "background.default",
+                        bgcolor: "background.paper",
                         border: "1px solid",
                         borderColor: "divider",
                       }}

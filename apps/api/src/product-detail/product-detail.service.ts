@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 
 type ProductDetailSearchFilters = {
 	product?: string;
+	categoryId?: string;
 	serialNumber?: string;
 	warehouseId?: string;
 	status?: string;
@@ -64,7 +65,7 @@ orderBy:{
 	const value = query?.trim();
 	const type = filters.type?.trim() || 'all';
 	if (!['all', 'weapon', 'ammunition'].includes(type)) {
-		throw new BadRequestException('Loại tra cứu không hợp lệ');
+		throw new BadRequestException('Loại Tìm kiếm không hợp lệ');
 	}
 	const where: Prisma.ProductDetailWhereInput = value
 			? field === 'serial'
@@ -84,6 +85,13 @@ orderBy:{
 
 		if (filters.product?.trim()) {
 			conditions.push({ product: { name: contains(filters.product) } });
+		}
+		if (filters.categoryId?.trim()) {
+			const categoryId = Number(filters.categoryId);
+			if (!Number.isInteger(categoryId) || categoryId <= 0) {
+				throw new BadRequestException('Danh mục không hợp lệ');
+			}
+			conditions.push({ product: { categoryId } });
 		}
 		if (filters.serialNumber?.trim()) {
 			conditions.push({ serialNumber: contains(filters.serialNumber) });
@@ -197,6 +205,10 @@ orderBy:{
 		}
 		if (filters.product?.trim()) {
 			ammunitionConditions.push({ product: { name: contains(filters.product) } });
+		}
+		if (filters.categoryId?.trim()) {
+			const categoryId = Number(filters.categoryId);
+			ammunitionConditions.push({ product: { categoryId } });
 		}
 		if (filters.warehouseId?.trim()) {
 			const warehouseId = Number(filters.warehouseId);

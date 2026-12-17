@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Home,
   Shield,
@@ -17,6 +17,9 @@ import {
   ShieldCheck,
   Bell,
   LogOut,
+  Image,
+  UserRound,
+  KeyRound,
 } from "lucide-react";
 import {
   Badge,
@@ -27,6 +30,27 @@ import {
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import api from "../api/api";
 import ThemeToggle from "./ThemeToggle";
+import BackgroundModal from "./BackgroundModal";
+import nationalFlagBg from "../assets/BG/background-co-to-quoc-04-1.jpg";
+import ProfileDialog, { type ProfileUser } from "./ProfileDialog";
+import ChangePasswordDialog from "./ChangePasswordDialog";
+
+type SessionUser = {
+  id?: number;
+  username?: string;
+  fullName?: string;
+  avatarUrl?: string | null;
+  role?: string;
+  tenantId?: number;
+};
+
+function getStoredUser(): SessionUser | null {
+  try {
+    return JSON.parse(localStorage.getItem("user") || "null") as SessionUser | null;
+  } catch {
+    return null;
+  }
+}
 
 type ConnectionState =
   | "checking"
@@ -68,12 +92,20 @@ export default function Layout() {
   const [notificationAnchor, setNotificationAnchor] =
     useState<null | HTMLElement>(null);
   const [userAnchor, setUserAnchor] = useState<null | HTMLElement>(null);
+  const [backgroundModalOpen, setBackgroundModalOpen] = useState(false);
+  const [profileDialogOpen, setProfileDialogOpen] = useState(false);
+  const [changePasswordDialogOpen, setChangePasswordDialogOpen] = useState(false);
   const viewedNotificationIds = useRef(new Set<string>());
   const location = useLocation();
   const navigate = useNavigate();
-  const user = JSON.parse(localStorage.getItem("user") || "null");
+  const [user, setUser] = useState<SessionUser | null>(getStoredUser);
   const canManageChildren = user?.role === "SYSADMIN";
   const incomingRequests = groupIncomingTransfers(incomingTransfers);
+  const updateSessionUser = useCallback((profile: ProfileUser) => {
+    const updatedUser = { ...getStoredUser(), ...profile };
+    setUser(updatedUser);
+    localStorage.setItem("user", JSON.stringify(updatedUser));
+  }, []);
 
   const handleSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -84,7 +116,11 @@ export default function Layout() {
 
   const handleLogout = () => {
     localStorage.removeItem("user");
+    localStorage.removeItem("token");
     localStorage.removeItem("accessToken");
+    setUser(null);
+    setProfileDialogOpen(false);
+    setChangePasswordDialogOpen(false);
     navigate("/");
   };
 
@@ -243,6 +279,7 @@ export default function Layout() {
     "/owners",
     "/categories",
     "/registrations",
+    "/collective-registrations",
     "/child-accounts",
   ];
   const weaponSectionActive = weaponSectionPaths.some(
@@ -362,9 +399,9 @@ export default function Layout() {
           </NavLink>
           <NavLink to="/weapon-search" className={menuClass}>
             <Search size={navIconSize} />
-            {!collapsed && <span>Tra cứu khí tài</span>}
+            {!collapsed && <span>Tìm kiếm khí tài</span>}
           </NavLink>
-          {["SYSADMIN", "ADMIN", "STAFF"].includes(user?.role) && (
+          {user?.role && ["SYSADMIN", "ADMIN", "STAFF"].includes(user.role) && (
             <NavLink to="/approval-history" className={menuClass}>
               <ShieldCheck size={navIconSize} />
               {!collapsed && <span> Phê Duyệt</span>}
@@ -484,6 +521,10 @@ export default function Layout() {
                 <ClipboardList size={navIconSize} />
                 <span>Biên chế cá nhân</span>
               </NavLink>
+              <NavLink to="/collective-registrations" className={menuClass}>
+                <Users size={navIconSize} />
+                <span>Biên chế Khí tài tập thể</span>
+              </NavLink>
                <NavLink to="/broken-watching" className={menuClass}>
                 <ClockAlert size={navIconSize} />
                 <span>Theo dõi hư hỏng - sửa chữa</span>
@@ -527,17 +568,24 @@ export default function Layout() {
         >
           <div
             className={`theme-chrome-profile flex items-center ${collapsed ? "justify-center" : "gap-3"} rounded-xl p-2.5`}
+            style={{
+              backgroundImage: `linear-gradient(rgba(184, 185, 169, 0.38), rgba(15, 23, 42, 0.38)), url("${nationalFlagBg}")`,
+              backgroundSize: "cover",
+              backgroundPosition: "right center",
+            }}
           >
-            <div className="theme-chrome-avatar flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-bold">
-              {initials}
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-blue-600 text-sm font-bold text-white">
+              {user?.avatarUrl ? (
+                <img src={user.avatarUrl} alt="" className="h-full w-full object-cover" />
+              ) : initials}
             </div>
             {!collapsed && (
               <div className="min-w-0">
-                <p className="theme-chrome-text truncate text-xs font-semibold">
+                <p className="truncate text-xs font-semibold text-white drop-shadow">
                   {displayName}
                 </p>
-                <p className="theme-chrome-muted mt-0.5 truncate text-[10px] uppercase tracking-wider">
-                  {user?.role || "Tài khoản"}
+                <p className="mt-0.5 truncate text-[10px] uppercase tracking-wider text-white/90 drop-shadow">
+                  {user?.username || "Tài khoản"}
                 </p>
               </div>
             )}
@@ -709,15 +757,22 @@ export default function Layout() {
               onClick={(event) => setUserAnchor(event.currentTarget)}
               aria-label="Mở menu tài khoản"
               className="theme-chrome-profile flex h-10 items-center gap-2 rounded-lg px-2.5 text-left shadow-sm transition sm:gap-3 sm:px-3"
+              style={{
+                backgroundImage: `linear-gradient(rgba(196, 159, 159, 0.38), rgba(121, 112, 112, 0.38)), url("${nationalFlagBg}")`,
+                backgroundSize: "cover",
+                backgroundPosition: "right center",
+              }}
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-sm font-bold text-white">
-                {initials}
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-blue-600 text-sm font-bold text-white">
+                {user?.avatarUrl ? (
+                  <img src={user.avatarUrl} alt="" className="h-full w-full object-cover" />
+                ) : initials}
               </span>
               <span className="hidden min-w-0 sm:block">
-                <span className="theme-chrome-text block max-w-32 truncate text-xs font-semibold">
+                <span className="block max-w-32 truncate text-xs font-semibold text-white drop-shadow">
                   {displayName}
                 </span>
-                <span className="theme-chrome-muted block max-w-32 truncate text-[10px]">
+                <span className="block max-w-32 truncate text-[10px] text-white/90 drop-shadow">
                   {user?.username || "Tài khoản"}
                 </span>
               </span>
@@ -760,6 +815,39 @@ export default function Layout() {
               )}
 
               <MenuItem
+                onClick={() => {
+                  setUserAnchor(null);
+                  setProfileDialogOpen(true);
+                }}
+                sx={{ gap: 2, py: 1.5 }}
+              >
+                <UserRound size={20} />
+                <span className="font-semibold">Thông tin tài khoản</span>
+              </MenuItem>
+
+              <MenuItem
+                onClick={() => {
+                  setUserAnchor(null);
+                  setChangePasswordDialogOpen(true);
+                }}
+                sx={{ gap: 2, py: 1.5 }}
+              >
+                <KeyRound size={20} />
+                <span className="font-semibold">Đổi mật khẩu</span>
+              </MenuItem>
+
+              <MenuItem
+                onClick={() => {
+                  setUserAnchor(null);
+                  setBackgroundModalOpen(true);
+                }}
+                sx={{ gap: 2, py: 1.5 }}
+              >
+                <Image size={20} />
+                <span className="font-semibold">Nền ứng dụng</span>
+              </MenuItem>
+
+              <MenuItem
                 onClick={handleLogout}
                 sx={{ gap: 2, py: 1.5, color: "error.main" }}
               >
@@ -773,6 +861,21 @@ export default function Layout() {
           <Outlet />
         </div>
       </main>
+      <BackgroundModal
+        open={backgroundModalOpen}
+        onClose={() => setBackgroundModalOpen(false)}
+      />
+      <ProfileDialog
+        open={profileDialogOpen}
+        onClose={() => setProfileDialogOpen(false)}
+        onLoaded={updateSessionUser}
+        onSaved={updateSessionUser}
+      />
+      <ChangePasswordDialog
+        open={changePasswordDialogOpen}
+        onClose={() => setChangePasswordDialogOpen(false)}
+        onPasswordChanged={handleLogout}
+      />
     </div>
   );
 }

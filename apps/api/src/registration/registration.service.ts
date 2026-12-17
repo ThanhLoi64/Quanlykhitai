@@ -36,7 +36,7 @@ export class RegistrationService {
               accessory: true,
               equipment: true,
               militaryEquipment: true,
-              product: { select: { name: true } },
+              product: { select: { name: true, image: true } },
             },
           },
         },
@@ -53,11 +53,23 @@ export class RegistrationService {
   async findFormOptions() {
     const [owners, products, inventories] = await Promise.all([
       this.prisma.owner.findMany({
-        select: { id: true, fullName: true, position: true },
+        select: {
+          id: true,
+          fullName: true,
+          position: true,
+          department: true,
+        },
         orderBy: { id: 'desc' },
       }),
       this.prisma.product.findMany({
-        select: { id: true, name: true },
+        select: {
+          id: true,
+          name: true,
+          classification: true,
+          origin: true,
+          categoryId: true,
+          category: { select: { id: true, name: true } },
+        },
       }),
       this.prisma.productDetail.findMany({
         where: { status: 'IN_STOCK' },

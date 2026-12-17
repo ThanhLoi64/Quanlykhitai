@@ -31,7 +31,7 @@ export default function WeaponSearch() {
       });
       setResults(response.data);
     } catch {
-      toast.error("Không thể tra cứu dữ liệu khí tài");
+      toast.error("Không thể Tìm kiếm dữ liệu khí tài");
     } finally {
       setLoading(false);
     }
@@ -93,7 +93,7 @@ export default function WeaponSearch() {
   return (
     <div className="space-y-6 p-6">
       <header>
-        <h1 className="mt-2 text-3xl font-bold text-slate-800">Tra cứu vũ khí - khí tài và đạn dược</h1>
+        <h1 className="mt-2 text-3xl font-bold text-slate-800">Tìm kiếm vũ khí - khí tài và đạn dược</h1>
         <p className="mt-2 text-slate-500">Tìm theo tên, số hiệu, lô đạn hoặc quân nhân đang được biên chế.</p>
       </header>
 
@@ -128,13 +128,13 @@ export default function WeaponSearch() {
           className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
         >
           <SlidersHorizontal size={17} />
-          Tra cứu nâng cao
+          Tìm kiếm nâng cao
         </Link>
       </div>
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-          <h2 className="font-bold text-slate-800">Kết quả tra cứu</h2>
+          <h2 className="font-bold text-slate-800">Kết quả Tìm kiếm</h2>
           <span className="text-sm text-slate-500">{loading ? "Đang tìm..." : `${results.length} kết quả`}</span>
         </div>
         <Box sx={{ height: 430, width: "100%" }}>

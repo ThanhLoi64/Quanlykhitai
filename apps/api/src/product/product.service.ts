@@ -3,14 +3,41 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import type { Prisma } from '@prisma/client';
 
 import { CreateProductDto } from './dto/create-product.dto';
 import { TransferProductsDto } from './dto/transfer-products.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 
+export type ProductVariantInput = {
+  id?: number;
+  classification?: string;
+  origin?: string;
+  note?: string;
+};
+
+export type ProductVariantBatchInput = {
+  name: string;
+  unit: string;
+  categoryId: number | string;
+  storageLocation?: string;
+  usageHistory?: string;
+  documents?: string;
+  variants: ProductVariantInput[];
+  deletedVariantIds?: number[];
+};
+
+function normalizeProductTypeName(name: string) {
+  return name.trim().toLocaleLowerCase('vi');
+}
+
+type ProductWithRelations = Prisma.ProductGetPayload<{
+  include: { category: true; details: true };
+}>;
 
 @Injectable()
 export class ProductService {
@@ -205,6 +232,33 @@ export class ProductService {
   });
 }
 
+async findVariants(id: number) {
+  const product = await this.prisma.product.findUnique({
+    where: { id },
+    select: { name: true, categoryId: true },
+  });
+  if (!product) throw new NotFoundException('Không tìm thấy khí tài');
+
+  const products = await this.prisma.product.findMany({
+    where: { categoryId: product.categoryId },
+    include: {
+      category: true,
+      details: {
+        include: {
+          owner: true,
+          warehouse: true,
+        },
+      },
+    },
+    orderBy: { id: 'asc' },
+  });
+  return products.filter(
+    (variant) =>
+      normalizeProductTypeName(variant.name) ===
+      normalizeProductTypeName(product.name),
+  );
+}
+
 async getDetails(id:number){
 
 
@@ -229,6 +283,187 @@ status:"AVAILABLE"
 
 
   // tạo Khí tài
+
+  async createVariants(
+    dto: ProductVariantBatchInput,
+    image?: any,
+  ) {
+    if (!Array.isArray(dto.variants) || dto.variants.length === 0) {
+      throw new BadRequestException('Cần khai báo ít nhất một biến thể');
+    }
+    const categoryId = Number(dto.categoryId);
+    if (!Number.isInteger(categoryId) || categoryId <= 0) {
+      throw new BadRequestException('Danh mục không hợp lệ');
+    }
+
+    const tenantId = this.prisma.getCurrentTenantId() ?? 1;
+    const uploadedImage = image ? await this.uploadImage(image) : undefined;
+    return this.prisma.$transaction(async (tx) => {
+      const created: ProductWithRelations[] = [];
+      for (const variant of dto.variants) {
+        created.push(
+          await tx.product.create({
+            data: {
+              name: dto.name,
+              unit: dto.unit,
+              classification: variant.classification || null,
+              quantity: 0,
+              storageLocation: dto.storageLocation || null,
+              note: variant.note || null,
+              origin: variant.origin || null,
+              usageHistory: dto.usageHistory || null,
+              documents: dto.documents || null,
+              image: uploadedImage?.url,
+              imageFileId: uploadedImage?.fileId,
+              tenantId,
+              category: { connect: { id: categoryId } },
+            },
+            include: { category: true, details: true },
+          }),
+        );
+      }
+      return created;
+    });
+  }
+
+  async updateVariants(
+    id: number,
+    dto: ProductVariantBatchInput,
+    image?: any,
+  ) {
+    if (!Array.isArray(dto.variants) || dto.variants.length === 0) {
+      throw new BadRequestException('Cần giữ lại ít nhất một biến thể');
+    }
+    const categoryId = Number(dto.categoryId);
+    if (!Number.isInteger(categoryId) || categoryId <= 0) {
+      throw new BadRequestException('Danh mục không hợp lệ');
+    }
+    const keptIds = dto.variants
+      .map((variant) => variant.id)
+      .filter((variantId): variantId is number => variantId !== undefined);
+    const deletedIds = dto.deletedVariantIds || [];
+    const affectedIds = [...keptIds, ...deletedIds];
+    if (
+      affectedIds.some((variantId) => !Number.isInteger(variantId) || variantId <= 0) ||
+      new Set(keptIds).size !== keptIds.length ||
+      new Set(deletedIds).size !== deletedIds.length ||
+      keptIds.some((variantId) => deletedIds.includes(variantId))
+    ) {
+      throw new BadRequestException('Danh sách biến thể cần cập nhật không hợp lệ');
+    }
+
+    const reference = await this.prisma.product.findUnique({
+      where: { id },
+      select: { name: true, categoryId: true },
+    });
+    if (!reference) throw new NotFoundException('Không tìm thấy loại khí tài');
+
+    let existingImage: { image: string | null; imageFileId: string | null } | undefined;
+    if (affectedIds.length > 0) {
+      const matchingVariants = await this.prisma.product.findMany({
+        where: {
+          id: { in: affectedIds },
+          categoryId: reference.categoryId,
+        },
+        select: { id: true, name: true, image: true, imageFileId: true },
+      });
+      const matchingVariantCount = matchingVariants.filter(
+        (variant) =>
+          normalizeProductTypeName(variant.name) ===
+          normalizeProductTypeName(reference.name),
+      ).length;
+      if (matchingVariantCount !== affectedIds.length) {
+        throw new BadRequestException(
+          'Danh sách biến thể đã thay đổi. Hãy tải lại trang rồi thử lại.',
+        );
+      }
+      existingImage = matchingVariants.find((variant) => variant.image);
+    }
+
+    const tenantId = this.prisma.getCurrentTenantId() ?? 1;
+    const uploadedImage = image ? await this.uploadImage(image) : undefined;
+    return this.prisma.$transaction(async (tx) => {
+      if (deletedIds.length > 0) {
+        const variantsToDelete = await tx.product.findMany({
+          where: { id: { in: deletedIds } },
+          select: {
+            quantity: true,
+            _count: {
+              select: {
+                details: true,
+                registrations: true,
+                transfers: true,
+                ammunitions: true,
+              },
+            },
+          },
+        });
+        if (
+          variantsToDelete.some(
+            ({ quantity, _count }) =>
+              quantity > 0 ||
+              _count.details > 0 ||
+              _count.registrations > 0 ||
+              _count.transfers > 0 ||
+              _count.ammunitions > 0,
+          )
+        ) {
+          throw new BadRequestException(
+            'Không thể xóa biến thể đang có số lượng tồn kho, biên chế hoặc chuyển giao',
+          );
+        }
+      }
+
+      const updated: ProductWithRelations[] = [];
+      const created: ProductWithRelations[] = [];
+      for (const variant of dto.variants) {
+        const data = {
+          name: dto.name,
+          unit: dto.unit,
+          classification: variant.classification || null,
+          storageLocation: dto.storageLocation || null,
+          note: variant.note || null,
+          origin: variant.origin || null,
+          usageHistory: dto.usageHistory || null,
+          documents: dto.documents || null,
+          categoryId,
+          ...(uploadedImage
+            ? {
+                image: uploadedImage.url,
+                imageFileId: uploadedImage.fileId,
+              }
+            : {}),
+        };
+        if (variant.id !== undefined) {
+          updated.push(
+            await tx.product.update({
+              where: { id: variant.id },
+              data,
+              include: { category: true, details: true },
+            }),
+          );
+        } else {
+          created.push(
+            await tx.product.create({
+              data: {
+                ...data,
+                quantity: 0,
+                image: uploadedImage?.url ?? existingImage?.image ?? null,
+                imageFileId:
+                  uploadedImage?.fileId ?? existingImage?.imageFileId ?? null,
+                tenantId,
+              },
+              include: { category: true, details: true },
+            }),
+          );
+        }
+      }
+      for (const variantId of deletedIds) {
+        await tx.product.delete({ where: { id: variantId } });
+      }
+      return { updated, created, deletedIds };
+    });
+  }
 
   async create(dto:CreateProductDto, image?: any){
     const uploadedImage = image ? await this.uploadImage(image) : undefined;
@@ -393,6 +628,79 @@ undefined
 
 
   // xóa
+
+  async removeVariants(ids: number[]) {
+    if (
+      !Array.isArray(ids) ||
+      ids.length === 0 ||
+      ids.some((id) => !Number.isInteger(id) || id <= 0) ||
+      new Set(ids).size !== ids.length
+    ) {
+      throw new BadRequestException('Danh sách biến thể không hợp lệ');
+    }
+
+    const reference = await this.prisma.product.findUnique({
+      where: { id: ids[0] },
+      select: { name: true, categoryId: true },
+    });
+    if (!reference) throw new NotFoundException('Không tìm thấy loại khí tài');
+
+    const matchingVariants = await this.prisma.product.findMany({
+      where: {
+        id: { in: ids },
+        categoryId: reference.categoryId,
+      },
+      select: { id: true, name: true },
+    });
+    if (
+      matchingVariants.filter(
+        (variant) =>
+          normalizeProductTypeName(variant.name) ===
+          normalizeProductTypeName(reference.name),
+      ).length !== ids.length
+    ) {
+      throw new BadRequestException(
+        'Danh sách biến thể không thuộc cùng một loại khí tài',
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const variantsToDelete = await tx.product.findMany({
+        where: { id: { in: ids } },
+        select: {
+          quantity: true,
+          _count: {
+            select: {
+              details: true,
+              registrations: true,
+              transfers: true,
+              ammunitions: true,
+            },
+          },
+        },
+      });
+      if (
+        variantsToDelete.some(
+          ({ quantity, _count }) =>
+            quantity > 0 ||
+            _count.details > 0 ||
+            _count.registrations > 0 ||
+            _count.transfers > 0 ||
+            _count.ammunitions > 0,
+        )
+      ) {
+        throw new BadRequestException(
+          'Không thể xóa biến thể đang có số lượng tồn kho, biên chế hoặc chuyển giao',
+        );
+      }
+
+      const deleted: Prisma.ProductGetPayload<object>[] = [];
+      for (const id of ids) {
+        deleted.push(await tx.product.delete({ where: { id } }));
+      }
+      return deleted;
+    });
+  }
 
   remove(id:number){
 

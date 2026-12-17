@@ -1,4 +1,16 @@
-import { Body, Controller, Post, Get, Patch, Req, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Post,
+  Get,
+  Patch,
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -39,6 +51,34 @@ export class AuthController {
       body.currentPassword,
       body.newPassword,
     );
+  }
+
+  @Get('profile')
+  @UseGuards(JwtAuthGuard)
+  getProfile(@Req() req: any) {
+    return this.authService.getProfile(req.user.id);
+  }
+
+  @Patch('profile')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(
+    FileInterceptor('avatar', {
+      limits: { fileSize: 5 * 1024 * 1024 },
+      fileFilter: (_request, file, callback) => {
+        if (!['image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(file.mimetype)) {
+          callback(new BadRequestException('Ảnh đại diện phải là JPG, PNG, WebP hoặc AVIF'), false);
+          return;
+        }
+        callback(null, true);
+      },
+    }),
+  )
+  updateProfile(
+    @Req() req: any,
+    @Body() body: { fullName?: string; removeAvatar?: string },
+    @UploadedFile() avatar?: any,
+  ) {
+    return this.authService.updateProfile(req.user.id, body, avatar);
   }
 
   @Get('child-weapon-summary')

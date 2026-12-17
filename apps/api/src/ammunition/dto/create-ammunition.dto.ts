@@ -18,4 +18,7 @@ export class CreateAmmunitionDto {
 
   @ApiProperty({ example: 2026, description: 'Năm sản xuất' })
   productionYear!: number;
+
+  @ApiPropertyOptional({ example: 'Nhà máy Z113', description: 'Xưởng sản xuất' })
+  manufacturer?: string;
 }

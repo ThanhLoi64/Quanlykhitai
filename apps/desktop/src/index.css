@@ -51,6 +51,11 @@ body,
 
 body {
 	background-color: var(--color-background);
+	background-image: var(--app-background-image, none);
+	background-size: cover;
+	background-position: right center;
+	background-repeat: no-repeat;
+	background-attachment: fixed;
 	color: var(--color-text);
 }
 
@@ -67,6 +72,11 @@ body {
 :root .bg-slate-100,
 :root .bg-gray-100 {
 	background-color: var(--color-background) !important;
+}
+
+:root[data-app-background="custom"] .bg-slate-100,
+:root[data-app-background="custom"] .bg-gray-100 {
+	background-color: color-mix(in srgb, var(--color-background) 60%, transparent) !important;
 }
 
 :root .text-slate-900,

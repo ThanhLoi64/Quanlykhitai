@@ -22,6 +22,11 @@ import api from "../api/api";
 import { useLocation } from "react-router-dom";
 import ExportHistoryTable from "./ExportHistoryTable";
 import {
+  productOriginKey,
+  productTypeKey,
+  productVariantLabel,
+} from "../utils/productVariantLabel";
+import {
   exportStatusLabel,
   getExportHistoryRows,
 } from "./exportHistory";
@@ -73,6 +78,9 @@ export default function Export() {
   const [selectedCategory, setSelectedCategory] = useState<number | "all">("all");
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [productSearchQuery, setProductSearchQuery] = useState("");
+  const [exportProductTypeSelection, setExportProductTypeSelection] = useState("");
+  const [exportProductOriginSelection, setExportProductOriginSelection] = useState("");
+  const [exportProductId, setExportProductId] = useState("");
   const [selectedItemIds, setSelectedItemIds] = useState<number[]>([]);
   const [selectionMode, setSelectionMode] = useState<"equipment" | "ammunition">("equipment");
   const [ammunitionQuantities, setAmmunitionQuantities] = useState<Record<number, string>>({});
@@ -147,6 +155,8 @@ export default function Export() {
       id: item.id,
       stt: index + 1,
       product: item.product?.name || "-",
+      classification: item.product?.classification || "-",
+      origin: item.product?.origin || "-",
       serialNumber: item.serialNumber || "-",
       importOrder: item.importOrder || "-",
       warehouse: item.warehouse?.name || "-",
@@ -158,7 +168,9 @@ export default function Export() {
 
   const columns: GridColDef[] = [
     { field: "stt", headerName: "STT", width: 80 },
-    { field: "product", headerName: "Loại khí tài", flex: 1 },
+    { field: "product", headerName: "Loại khí tài", minWidth: 180, flex: 1.4 },
+    { field: "classification", headerName: "Phân cấp", minWidth: 110, flex: 0.7 },
+    { field: "origin", headerName: "Xuất xứ", minWidth: 130, flex: 0.8 },
     { field: "serialNumber", headerName: "Số hiệu", flex: 1 },
     { field: "importOrder", headerName: "Lệnh nhập kho", flex: 1 },
     { field: "warehouse", headerName: "Đầu mối", flex: 1 },
@@ -180,7 +192,9 @@ export default function Export() {
 
   const ammunitionColumns: GridColDef[] = [
     { field: "stt", headerName: "STT", width: 80 },
-    { field: "product", headerName: "Loại đạn",flex: 1, minWidth: 150 },
+    { field: "product", headerName: "Loại đạn", flex: 1, minWidth: 150 },
+    { field: "classification", headerName: "Biến thể / phân cấp", minWidth: 140 },
+    { field: "origin", headerName: "Xuất xứ", minWidth: 120 },
     { field: "batch", headerName: "Lô", minWidth: 150 },
     { field: "unit", headerName: "Đơn vị tính", width: 100 },
     { field: "quantity", headerName: "Tồn kho", width: 100 },
@@ -200,6 +214,8 @@ export default function Export() {
     id: item.id,
     stt: index + 1,
     product: item.product?.name || "-",
+    classification: item.product?.classification || "-",
+    origin: item.product?.origin || "-",
     batch: item.batch,
     unit: item.unit || "viên",
     quantity: item.quantity,
@@ -218,13 +234,73 @@ export default function Export() {
     )
     .filter(Boolean);
   const selectableItems = exportMode === "ammunition"
-    ? ammunition.filter((item) => !pendingByAmmunitionId.has(item.id))
+    ? ammunition.filter(
+        (item) => item.quantity > 0 && !pendingByAmmunitionId.has(item.id),
+      )
     : filteredItems.filter((item) => item.status === "IN_STOCK");
+  const exportProductTypes = [
+    ...new Map(
+      selectableItems
+        .filter((item) => item.product)
+        .map((item) => {
+          const product = item.product;
+          const key = productTypeKey(product);
+          return [
+            key,
+            {
+              key,
+              name: product.name,
+              categoryName: product.category?.name,
+            },
+          ] as const;
+        }),
+    ).values(),
+  ];
+  const selectedExportTypeItems = selectableItems.filter(
+    (item) =>
+      item.product &&
+      productTypeKey(item.product) === exportProductTypeSelection,
+  );
+  const exportOrigins = [
+    ...new Map(
+      selectedExportTypeItems.map((item) => [
+        productOriginKey(item.product?.origin),
+        item.product?.origin?.trim() || null,
+      ] as const),
+    ),
+  ];
+  const exportVariants = [
+    ...new Map(
+      selectedExportTypeItems
+        .filter(
+          (item) =>
+            productOriginKey(item.product?.origin) ===
+            exportProductOriginSelection,
+        )
+        .map((item) => [item.productId, item.product] as const),
+    ).values(),
+  ];
+  const exportVariantClassCounts = new Map<string, number>();
+  for (const product of exportVariants) {
+    const classification = product?.classification?.trim() || "";
+    exportVariantClassCounts.set(
+      classification,
+      (exportVariantClassCounts.get(classification) || 0) + 1,
+    );
+  }
+  const selectedVariantItems = exportProductId
+    ? selectableItems.filter(
+        (item) => item.productId === Number(exportProductId),
+      )
+    : [];
+  const itemsToSearch = selectedVariantItems;
   const normalizedSearchQuery = productSearchQuery.trim().toLocaleLowerCase();
-  const searchedItems = selectableItems.filter((item) => {
+  const searchedItems = itemsToSearch.filter((item) => {
     if (!normalizedSearchQuery) return true;
     const searchableText = [
       item.product?.name,
+      item.product?.classification,
+      item.product?.origin,
       item.product?.category?.name,
       item.serialNumber,
       item.importOrder,
@@ -259,6 +335,12 @@ export default function Export() {
 
   const openExportDialog = () => {
     setProductSearchQuery("");
+    setExportProductTypeSelection("");
+    setExportProductOriginSelection("");
+    setExportProductId("");
+    setWarehouseId("");
+    setApprovalUserId("");
+    setRecipientUserId("");
     if (selectionMode !== exportMode) {
       setSelectionMode(exportMode);
       setSelectedItemIds([]);
@@ -267,17 +349,30 @@ export default function Export() {
     setExportDialogOpen(true);
   };
 
+  function selectExportCategory(categoryId: number) {
+    setSelectedCategory(categoryId);
+    setExportProductTypeSelection("");
+    setExportProductOriginSelection("");
+    setExportProductId("");
+  }
+
+  function exportVariantOptionLabel(product: any) {
+    const classification = product?.classification?.trim() || "Chưa phân cấp";
+    return (exportVariantClassCounts.get(product?.classification?.trim() || "") || 0) > 1
+      ? `${classification} (Mã ${product.id})`
+      : classification;
+  }
+
   async function createExport() {
     if (
       !selectedExportItems.length ||
       !recipientUserId ||
-      !warehouseId ||
       (approvalRequired && !approvalUserId)
     ) {
       toast.error(
         approvalRequired
-          ? "Vui lòng chọn khí tài, tài khoản nhận, kho nhận và cấp phê duyệt"
-          : "Vui lòng chọn khí tài, tài khoản nhận và kho nhận",
+          ? `Vui lòng chọn ${exportMode === "ammunition" ? "đạn dược" : "khí tài"}, tài khoản nhận và cấp phê duyệt`
+          : `Vui lòng chọn ${exportMode === "ammunition" ? "đạn dược" : "khí tài"} và tài khoản nhận`,
       );
       return;
     }
@@ -307,7 +402,7 @@ export default function Export() {
             : { productDetailId: item.id },
         ),
         toUserId: Number(recipientUserId),
-        toWarehouseId: Number(warehouseId),
+        ...(warehouseId && { toWarehouseId: Number(warehouseId) }),
         ...(approvalRequired && { approvalUserId: Number(approvalUserId) }),
       });
       createdCount = response.data.created.length;
@@ -322,8 +417,8 @@ export default function Export() {
     if (createdCount > 0) {
       toast.success(
         approvalRequired
-          ? `Đã tạo 1 phiếu xuất kho gồm ${createdCount} Khí tài, chờ phê duyệt`
-          : `Đã xuất ${createdCount} Khí tài trong 1 phiếu cho tài khoản nhánh con`,
+          ? `Đã tạo 1 phiếu xuất kho gồm ${createdCount} ${exportMode === "ammunition" ? "lô đạn" : "khí tài"}, chờ phê duyệt`
+          : `Đã xuất ${createdCount} ${exportMode === "ammunition" ? "lô đạn" : "khí tài"} trong 1 phiếu cho tài khoản nhánh con`,
       );
       await load();
     }
@@ -334,7 +429,7 @@ export default function Export() {
         .filter((id): id is number => typeof id === "number");
       setSelectedItemIds(failedIds);
       toast.error(
-        `${failedIds.length} Khí tài chưa xuất được: ${failures[0].message}`,
+        `${failedIds.length} ${exportMode === "ammunition" ? "lô đạn" : "khí tài"} chưa xuất được: ${failures[0].message}`,
       );
     } else {
       setExportDialogOpen(false);
@@ -403,7 +498,7 @@ export default function Export() {
       color="warning"
       onClick={openExportDialog}
     >
-      Chọn khí tài xuất kho
+      Chọn {exportMode === "ammunition" ? "đạn dược" : "khí tài"} xuất kho
       {activeSelectionIds.length > 0 && ` (${activeSelectionIds.length})`}
     </Button>
   </div>
@@ -415,7 +510,7 @@ export default function Export() {
         <div className="border-b px-4 pt-2">
           <div className="flex items-center gap-2 overflow-x-auto">
             {categories.map((category) => (
-              <button key={category.id} onClick={() => setSelectedCategory(category.id)} className={`whitespace-nowrap border-b-2 px-5 py-3 font-semibold ${selectedCategory === category.id ? "border-blue-600 text-blue-600" : "border-transparent text-slate-500"}`}>
+              <button key={category.id} onClick={() => selectExportCategory(category.id)} className={`whitespace-nowrap border-b-2 px-5 py-3 font-semibold ${selectedCategory === category.id ? "border-blue-600 text-blue-600" : "border-transparent text-slate-500"}`}>
                 {category.name}
               </button>
             ))}
@@ -442,20 +537,87 @@ export default function Export() {
         </DialogTitle>
         <DialogContent dividers>
           <div className="space-y-5">
-            {exportMode === "equipment" && (
-              <div className="flex gap-2 overflow-x-auto border-b">
-                {categories.map((category) => (
-                  <button
-                    key={category.id}
-                    type="button"
-                    onClick={() => setSelectedCategory(category.id)}
-                    className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold ${selectedCategory === category.id ? "border-blue-600 text-blue-600" : "border-transparent text-slate-500"}`}
+            <div className="space-y-3">
+              {exportMode === "equipment" && (
+                <div className="flex gap-2 overflow-x-auto border-b">
+                  {categories.map((category) => (
+                    <button
+                      key={category.id}
+                      type="button"
+                      onClick={() => selectExportCategory(category.id)}
+                      className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold ${selectedCategory === category.id ? "border-blue-600 text-blue-600" : "border-transparent text-slate-500"}`}
+                    >
+                      {category.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="grid gap-3 md:grid-cols-3">
+                <label className="text-sm font-medium">
+                  {exportMode === "ammunition" ? "Loại đạn" : "Loại súng / khí tài"}
+                  <select
+                    className="mt-1 w-full rounded border p-2"
+                    value={exportProductTypeSelection}
+                    onChange={(event) => {
+                      setExportProductTypeSelection(event.target.value);
+                      setExportProductOriginSelection("");
+                      setExportProductId("");
+                    }}
                   >
-                    {category.name}
-                  </button>
-                ))}
+                    <option value="">
+                      {exportMode === "ammunition"
+                        ? "Chọn loại đạn"
+                        : "Chọn loại súng / khí tài"}
+                    </option>
+                    {exportProductTypes.map((productType) => (
+                      <option key={productType.key} value={productType.key}>
+                        {productType.name}
+                        {productType.categoryName
+                          ? ` (${productType.categoryName})`
+                          : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-sm font-medium">
+                  Xuất xứ
+                  <select
+                    className="mt-1 w-full rounded border p-2"
+                    value={exportProductOriginSelection}
+                    disabled={!exportProductTypeSelection}
+                    onChange={(event) => {
+                      setExportProductOriginSelection(event.target.value);
+                      setExportProductId("");
+                    }}
+                  >
+                    <option value="">Chọn xuất xứ</option>
+                    {exportOrigins.map(([originKey, origin]) => (
+                      <option key={originKey} value={originKey}>
+                        {origin || "Không rõ xuất xứ"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-sm font-medium">
+                  Biến thể / phân cấp
+                  <select
+                    className="mt-1 w-full rounded border p-2"
+                    value={exportProductId}
+                    disabled={!exportProductOriginSelection}
+                    onChange={(event) =>
+                      setExportProductId(event.target.value)
+                    }
+                  >
+                    <option value="">Chọn biến thể</option>
+                    {exportVariants.map((product) => (
+                      <option key={product?.id} value={product?.id}>
+                        {exportVariantOptionLabel(product)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
-            )}
+            </div>
 
             <section>
               <h3 className="mb-2 font-semibold">Danh sách có thể xuất</h3>
@@ -463,24 +625,29 @@ export default function Export() {
                 type="search"
                 value={productSearchQuery}
                 onChange={(event) => setProductSearchQuery(event.target.value)}
-                placeholder="Tìm theo tên, số hiệu, lô hoặc đầu mối..."
-                aria-label="Tìm kiếm khí tài có thể xuất"
+                placeholder="Tìm theo tên, phân cấp, xuất xứ, số hiệu, lô hoặc đầu mối..."
+                aria-label={`Tìm kiếm ${exportMode === "ammunition" ? "đạn dược" : "khí tài"} có thể xuất`}
                 className="mb-3 w-full rounded-lg border px-3 py-2 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               />
               <TableContainer className="max-h-60 rounded-lg border">
-                <Table stickyHeader size="small" aria-label="Danh sách khí tài có thể xuất">
+                <Table stickyHeader size="small" aria-label={`Danh sách ${exportMode === "ammunition" ? "đạn dược" : "khí tài"} có thể xuất`}>
                   <TableHead>
                     <TableRow>
                       <TableCell padding="checkbox" />
-                      <TableCell>khí tài</TableCell>
                       {exportMode === "ammunition" ? (
                         <>
+                          <TableCell>Loại đạn</TableCell>
+                          <TableCell>Biến thể / phân cấp</TableCell>
+                          <TableCell>Xuất xứ</TableCell>
                           <TableCell>Lô</TableCell>
                           <TableCell>Đơn vị</TableCell>
                           <TableCell align="right">Tồn kho</TableCell>
                         </>
                       ) : (
                         <>
+                          <TableCell>Loại khí tài</TableCell>
+                          <TableCell>Phân cấp</TableCell>
+                          <TableCell>Xuất xứ</TableCell>
                           <TableCell>Số hiệu</TableCell>
                           <TableCell>Lệnh nhập kho</TableCell>
                         </>
@@ -492,13 +659,15 @@ export default function Export() {
                     {searchedItems.length === 0 ? (
                       <TableRow>
                         <TableCell
-                          colSpan={exportMode === "ammunition" ? 6 : 5}
+                          colSpan={exportMode === "ammunition" ? 8 : 7}
                           align="center"
                           className="text-slate-500"
                         >
-                          {selectableItems.length === 0
-                            ? "Không có khí tài khả dụng."
-                            : "Không tìm thấy khí tài phù hợp."}
+                          {!exportProductId
+                            ? `Chọn ${exportMode === "ammunition" ? "loại đạn" : "loại súng / khí tài"}, xuất xứ và biến thể để xem danh sách.`
+                            : selectableItems.length === 0
+                              ? `Không có ${exportMode === "ammunition" ? "đạn dược" : "khí tài"} khả dụng.`
+                              : `Không tìm thấy ${exportMode === "ammunition" ? "đạn dược" : "khí tài"} phù hợp.`}
                         </TableCell>
                       </TableRow>
                     ) : searchedItems.map((item) => (
@@ -514,20 +683,25 @@ export default function Export() {
                             onChange={() => toggleExportItem(item.id)}
                             slotProps={{
                               input: {
-                                "aria-label": `Chọn ${item.product?.name || "khí tài"}`,
+                                "aria-label": `Chọn ${productVariantLabel(item.product || {})}`,
                               },
                             }}
                           />
                         </TableCell>
-                        <TableCell>{item.product?.name || "khí tài"}</TableCell>
                         {exportMode === "ammunition" ? (
                           <>
+                            <TableCell>{item.product?.name || "-"}</TableCell>
+                            <TableCell>{item.product?.classification || "-"}</TableCell>
+                            <TableCell>{item.product?.origin || "-"}</TableCell>
                             <TableCell>{item.batch || "-"}</TableCell>
                             <TableCell>{item.unit || "viên"}</TableCell>
                             <TableCell align="right">{item.quantity}</TableCell>
                           </>
                         ) : (
                           <>
+                            <TableCell>{item.product?.name || "-"}</TableCell>
+                            <TableCell>{item.product?.classification || "-"}</TableCell>
+                            <TableCell>{item.product?.origin || "-"}</TableCell>
                             <TableCell>{item.serialNumber || "-"}</TableCell>
                             <TableCell>{item.importOrder || "-"}</TableCell>
                           </>
@@ -542,10 +716,12 @@ export default function Export() {
 
             <section className="border-t pt-4">
               <h3 className="mb-2 font-semibold">
-                khí tài đã chọn ({selectedExportItems.length})
+                {exportMode === "ammunition" ? "Đạn dược" : "Khí tài"} đã chọn ({selectedExportItems.length})
               </h3>
               {selectedExportItems.length === 0 ? (
-                <p className="text-sm text-slate-500">Chưa chọn khí tài nào.</p>
+                <p className="text-sm text-slate-500">
+                  Chưa chọn {exportMode === "ammunition" ? "đạn dược" : "khí tài"} nào.
+                </p>
               ) : (
                 <div className="max-h-40 space-y-2 overflow-y-auto">
                   {selectedExportItems.map((item) => (
@@ -555,7 +731,7 @@ export default function Export() {
                     >
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium">
-                          {item.product?.name || "khí tài"}
+                          {productVariantLabel(item.product || {})}
                           {exportMode === "ammunition"
                             ? ` · Lô ${item.batch || "-"}`
                             : ` · Số hiệu ${item.serialNumber || "-"}`}
@@ -631,7 +807,7 @@ export default function Export() {
                   onChange={(event) => setWarehouseId(event.target.value)}
                   disabled={loading || !selectedRecipient}
                 >
-                  <option value="">Chọn kho nhận</option>
+                  <option value="">Để ở đơn vị</option>
                   {selectedRecipient?.warehouses.map((warehouse) => (
                     <option key={warehouse.id} value={warehouse.id}>
                       {warehouse.name}

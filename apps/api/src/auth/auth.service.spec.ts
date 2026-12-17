@@ -39,6 +39,38 @@ describe('AuthService', () => {
     expect(service).toBeDefined();
   });
 
+  it('updates the signed-in user profile and clears an avatar when requested', async () => {
+    prisma.user.findUnique.mockResolvedValue({ id: 9 });
+    prisma.user.update.mockResolvedValue({
+      id: 9,
+      username: 'staff1',
+      fullName: 'Updated Name',
+      avatarUrl: null,
+      role: 'STAFF',
+      tenantId: 2,
+      mustChangePassword: false,
+    });
+
+    await service.updateProfile(
+      9,
+      { fullName: ' Updated Name ', removeAvatar: 'true' },
+    );
+
+    expect(prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 9 },
+        data: { fullName: 'Updated Name', avatarUrl: null },
+      }),
+    );
+  });
+
+  it('rejects empty profile names without updating the account', async () => {
+    await expect(
+      service.updateProfile(9, { fullName: '   ' }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
   it('rejects an inactive account after validating its password', async () => {
     prisma.user.findUnique.mockResolvedValue({
       id: 4,

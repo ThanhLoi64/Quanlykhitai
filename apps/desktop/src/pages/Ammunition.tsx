@@ -4,10 +4,16 @@ import { DataGrid, type GridColDef } from "@mui/x-data-grid";
 import { Add, Delete, Edit } from "@mui/icons-material";
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack } from "@mui/material";
 import api from "../api/api";
+import {
+  NO_PRODUCT_ORIGIN,
+  productOriginKey,
+  productTypeKey,
+} from "../utils/productVariantLabel";
 
 type FormState = {
   productId: number | "";
   batch: string;
+  manufacturer: string;
   unit: string;
   quantity: string;
   productionYear: string;
@@ -17,11 +23,18 @@ type FormState = {
 const emptyForm: FormState = {
   productId: "",
   batch: "",
+  manufacturer: "",
   unit: "viên",
   quantity: "",
   productionYear: "",
   warehouseId: "",
 };
+
+function isAmmunitionProduct(product: any) {
+  return /đạn|dan duoc|ammunition/i.test(
+    `${product.name || ""} ${product.category?.name || ""}`,
+  );
+}
 
 export default function Ammunition() {
   const [items, setItems] = useState<any[]>([]);
@@ -29,6 +42,8 @@ export default function Ammunition() {
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
+  const [productTypeSelection, setProductTypeSelection] = useState("");
+  const [productOriginSelection, setProductOriginSelection] = useState("");
   const [loading, setLoading] = useState(false);
   const [warehouses, setWarehouses] = useState<any[]>([]);
 
@@ -51,17 +66,63 @@ export default function Ammunition() {
     load();
   }, []);
 
+  const ammunitionProducts = products.filter(isAmmunitionProduct);
+  const productTypes = [
+    ...new Map(
+      ammunitionProducts.map((product) => [
+        productTypeKey(product),
+        {
+          key: productTypeKey(product),
+          name: product.name,
+          categoryName: product.category?.name,
+        },
+      ]),
+    ).values(),
+  ];
+  const selectedTypeProducts = ammunitionProducts.filter(
+    (product) => productTypeKey(product) === productTypeSelection,
+  );
+  const productOrigins = [
+    ...new Map(
+      selectedTypeProducts.map((product) => [
+        productOriginKey(product.origin),
+        product.origin?.trim() || null,
+      ]),
+    ),
+  ];
+  const productVariants = selectedTypeProducts.filter(
+    (product) =>
+      productOriginKey(product.origin) === productOriginSelection,
+  );
+  const variantClassCounts = new Map<string, number>();
+  for (const product of productVariants) {
+    const classification = product.classification?.trim() || "";
+    variantClassCounts.set(
+      classification,
+      (variantClassCounts.get(classification) || 0) + 1,
+    );
+  }
+
   function openCreate() {
     setEditId(null);
+    setProductTypeSelection("");
+    setProductOriginSelection("");
     setForm(emptyForm);
     setOpen(true);
   }
 
   function openEdit(item: any) {
     setEditId(item.id);
+    setProductTypeSelection(item.product ? productTypeKey(item.product) : "");
+    setProductOriginSelection(
+      item.product
+        ? productOriginKey(item.product.origin)
+        : NO_PRODUCT_ORIGIN,
+    );
     setForm({
       productId: item.productId,
       batch: item.batch || "",
+      manufacturer: item.manufacturer || "",
       unit: item.unit || "viên",
       quantity: String(item.quantity),
       productionYear: String(item.productionYear),
@@ -82,6 +143,7 @@ export default function Ammunition() {
       const payload = {
         productId: Number(form.productId),
         batch: form.batch.trim(),
+        manufacturer: form.manufacturer.trim(),
         unit: form.unit.trim(),
         quantity: Number(form.quantity),
         productionYear: Number(form.productionYear),
@@ -118,8 +180,11 @@ export default function Ammunition() {
 
   const columns: GridColDef[] = [
     { field: "id", headerName: "ID", width: 75 },
-    { field: "productName", headerName: "Loại đạn", flex: 1.4, minWidth: 150 },
+    { field: "productName", headerName: "Loại đạn", flex: 1.2, minWidth: 150 },
+    { field: "classification", headerName: "Biến thể / phân cấp", flex: 0.9, minWidth: 140 },
+    { field: "origin", headerName: "Xuất xứ", flex: 0.8, minWidth: 120 },
     { field: "batch", headerName: "Lô", flex: 1, minWidth: 100 },
+    { field: "manufacturer", headerName: "Xưởng sản xuất", flex: 1, minWidth: 150 },
     { field: "unit", headerName: "Đơn vị tính", width: 100 },
     { field: "quantity", headerName: "Số lượng", width: 130 },
     { field: "productionYear", headerName: "Năm sản xuất", width: 150 },
@@ -141,7 +206,10 @@ export default function Ammunition() {
   const rows = items.map((item) => ({
     id: item.id,
     productName: item.product?.name || "-",
+    classification: item.product?.classification || "-",
+    origin: item.product?.origin || "-",
     batch: item.batch,
+    manufacturer: item.manufacturer || "-",
     unit: item.unit || "viên",
     quantity: item.quantity,
     productionYear: item.productionYear,
@@ -173,11 +241,82 @@ export default function Ammunition() {
         <DialogTitle>{editId ? "Cập nhật đạn dược" : "Thêm đạn dược"}</DialogTitle>
         <DialogContent>
           <Box sx={{ display: "grid", gap: 2, mt: 1 }}>
-            <select className="w-full rounded border p-2" value={form.productId} onChange={(event) => setForm({ ...form, productId: event.target.value ? Number(event.target.value) : "" })}>
-              <option value="">Chọn loại đạn từ danh sách thống kê vũ khí</option>
-              {products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
-            </select>
+            <label className="text-sm font-medium">
+              Loại đạn
+              <select
+                className="mt-1 w-full rounded border p-2"
+                value={productTypeSelection}
+                onChange={(event) => {
+                  setProductTypeSelection(event.target.value);
+                  setProductOriginSelection("");
+                  setForm({ ...form, productId: "" });
+                }}
+              >
+                <option value="">Chọn loại đạn</option>
+                {productTypes.map((productType) => (
+                  <option key={productType.key} value={productType.key}>
+                    {productType.name}
+                    {productType.categoryName
+                      ? ` (${productType.categoryName})`
+                      : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-sm font-medium">
+              Xuất xứ
+              <select
+                className="mt-1 w-full rounded border p-2"
+                value={productOriginSelection}
+                disabled={!productTypeSelection}
+                onChange={(event) => {
+                  setProductOriginSelection(event.target.value);
+                  setForm({ ...form, productId: "" });
+                }}
+              >
+                <option value="">Chọn xuất xứ</option>
+                {productOrigins.map(([originKey, origin]) => (
+                  <option key={originKey} value={originKey}>
+                    {origin || "Không rõ xuất xứ"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-sm font-medium">
+              Biến thể / phân cấp
+              <select
+                className="mt-1 w-full rounded border p-2"
+                value={form.productId}
+                disabled={!productOriginSelection}
+                onChange={(event) =>
+                  setForm({
+                    ...form,
+                    productId: event.target.value
+                      ? Number(event.target.value)
+                      : "",
+                  })
+                }
+              >
+                <option value="">Chọn biến thể</option>
+                {productVariants.map((product) => {
+                  const classification =
+                    product.classification?.trim() || "Chưa phân cấp";
+                  const duplicateCount =
+                    variantClassCounts.get(
+                      product.classification?.trim() || "",
+                    ) || 0;
+                  return (
+                    <option key={product.id} value={product.id}>
+                      {duplicateCount > 1
+                        ? `${classification} (Mã ${product.id})`
+                        : classification}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
             <input className="w-full rounded border p-2" placeholder="Lô đạn" value={form.batch} onChange={(event) => setForm({ ...form, batch: event.target.value })} />
+            <input className="w-full rounded border p-2" placeholder="Xưởng sản xuất" value={form.manufacturer} onChange={(event) => setForm({ ...form, manufacturer: event.target.value })} />
             <input className="w-full rounded border p-2" placeholder="Đơn vị tính" value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })} />
             <input className="w-full rounded border p-2" type="number" min="0" placeholder="Số lượng" value={form.quantity} onChange={(event) => setForm({ ...form, quantity: event.target.value })} />
             <input className="w-full rounded border p-2" type="number" min="1900" max={new Date().getFullYear()} placeholder="Năm sản xuất" value={form.productionYear} onChange={(event) => setForm({ ...form, productionYear: event.target.value })} />

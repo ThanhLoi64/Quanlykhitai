@@ -12,6 +12,7 @@ model User {
   username  String   @unique
   password  String
   fullName  String
+  avatarUrl String?
   role      UserRole @default(STAFF)
   isActive  Boolean  @default(true)
   mustChangePassword Boolean @default(false)
@@ -103,6 +104,7 @@ model Ammunition {
   quantity       Int
   unit           String   @default("viên")
   productionYear Int
+  manufacturer   String?
   tenantId       Int      @default(1)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -133,6 +135,25 @@ model Registration {
   @@unique([id, tenantId])
 }
 
+model CollectiveRegistration {
+  id              Int           @id @default(autoincrement())
+  department      String
+  assignedSection String
+  ownerId         Int?
+  detailId        Int
+  registeredAt    DateTime      @default(now())
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  tenantId        Int           @default(1)
+  detail          ProductDetail @relation(fields: [detailId], references: [id])
+  owner           Owner?        @relation(fields: [ownerId], references: [id])
+
+  @@unique([id, tenantId])
+  @@index([ownerId])
+  @@index([detailId])
+  @@index([tenantId, department])
+}
+
 model Owner {
   id            Int             @id @default(autoincrement())
   /// Họ tên
@@ -150,6 +171,7 @@ model Owner {
   updatedAt     DateTime        @updatedAt
   details       ProductDetail[]
   registrations Registration[]
+  collectiveRegistrations CollectiveRegistration[]
 
   @@unique([id, tenantId])
   @@index([tenantId])
@@ -178,6 +200,7 @@ model ProductDetail {
   product           Product        @relation(fields: [productId], references: [id])
   warehouse         Warehouse?     @relation(fields: [warehouseId], references: [id])
   registrations     Registration[]
+  collectiveRegistrations CollectiveRegistration[]
   repairRecords     RepairRecord[]
   transfers         Transfer[]
 
@@ -241,7 +264,7 @@ model Transfer {
   fromTenantId    Int
   toTenantId      Int
   toUserId        Int?
-  toWarehouseId   Int
+  toWarehouseId   Int?
   fromWarehouseName String?
   toWarehouseName String?
   approvalTenantId Int            @default(1)

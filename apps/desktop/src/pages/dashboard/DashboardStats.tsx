@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import type { DashboardStat } from "./types";
+import { getDashboardStatImage } from "./stat-images";
 
 const colorMap: Record<string, { bg: string; icon: string; number: string; line: string }> = {
   green: {
@@ -34,14 +35,6 @@ const colorMap: Record<string, { bg: string; icon: string; number: string; line:
   },
 };
 
-const statImages = [
-  { keywords: ["vũ khí", "súng"], src: "/images/sung.jpg" },
-  { keywords: ["trang bị", "balo"], src: "/images/balo.jpg" },
-  { keywords: ["khí tài"], src: "/images/khitai.jpg" },
-  { keywords: ["đạn", "ammunition"], src: "/images/dan.jpg" },
-  { keywords: ["quân cụ"], src: "/images/kim.png" },
-];
-
 export default function DashboardStats({
   stats,
 }: {
@@ -54,11 +47,7 @@ export default function DashboardStats({
       {stats.map((item, index) => {
         const Icon = item.icon;
         const colors = colorMap[item.color] || colorMap.blue;
-        const normalizedTitle = item.title.trim().toLocaleLowerCase("vi");
-        const image =
-          statImages.find(({ keywords }) =>
-            keywords.some((keyword) => normalizedTitle.includes(keyword)),
-          )?.src ?? statImages[index]?.src ?? "/images/sung.jpg";
+        const image = getDashboardStatImage(item.title, index);
 
         return (
           <button

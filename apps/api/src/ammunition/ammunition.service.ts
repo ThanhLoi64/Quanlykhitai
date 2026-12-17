@@ -47,6 +47,7 @@ export class AmmunitionService {
         unit: dto.unit.trim(),
         quantity: Number(dto.quantity),
         productionYear: Number(dto.productionYear),
+        manufacturer: dto.manufacturer?.trim() || null,
       },
       include: { product: true },
     });
@@ -65,6 +66,9 @@ export class AmmunitionService {
         ...(dto.unit !== undefined ? { unit: dto.unit.trim() } : {}),
         ...(dto.quantity !== undefined ? { quantity: Number(dto.quantity) } : {}),
         ...(dto.productionYear !== undefined ? { productionYear: Number(dto.productionYear) } : {}),
+        ...(dto.manufacturer !== undefined
+          ? { manufacturer: dto.manufacturer.trim() || null }
+          : {}),
       },
       include: { product: true, warehouse: true },
     });

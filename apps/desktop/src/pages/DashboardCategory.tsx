@@ -4,7 +4,6 @@ import {
   Eye,
   Package,
   ShieldCheck,
-  Building2,
   Boxes,
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -18,6 +17,7 @@ import {
   TableHead,
   TablePagination,
   TableRow,
+  Button,
 } from "@mui/material";
 import api from "../api/api";
 import type {
@@ -25,6 +25,7 @@ import type {
   ChildProduct,
   ChildSummary,
 } from "./dashboard/types";
+import { getDashboardStatImage } from "./dashboard/stat-images";
 
 type CurrentUser = {
   id?: number;
@@ -43,6 +44,15 @@ type UnitSummary = {
   accounts: string[];
   products: ChildProduct[];
   ammunition: AmmunitionItem[];
+};
+
+type GroupedAmmunition = {
+  id: number;
+  item: AmmunitionItem;
+  quantity: number;
+  unit: string;
+  batches: string[];
+  productionYears: number[];
 };
 
 function getCurrentUser(): CurrentUser {
@@ -68,6 +78,89 @@ function matchesCategory(product: ChildProduct, selectedCategory: string) {
 
 function isAmmunitionCategory(category: string) {
   return /đạn|ammunition/i.test(category);
+}
+
+function getProductQuantity(product: ChildProduct) {
+  return typeof product.quantity === "number" &&
+    Number.isFinite(product.quantity) &&
+    product.quantity >= 0
+    ? product.quantity
+    : Array.isArray(product.details)
+      ? product.details.length
+      : 0;
+}
+
+function aggregateProductsByType(products: ChildProduct[]) {
+  const productsByType = new Map<string, ChildProduct>();
+
+  for (const product of products) {
+    const categoryName = product.category?.name?.trim() || "";
+    const key = JSON.stringify([
+      categoryName.toLocaleLowerCase("vi"),
+      product.name.trim().toLocaleLowerCase("vi"),
+    ]);
+    const existing = productsByType.get(key);
+    const details = Array.isArray(product.details) ? product.details : [];
+
+    if (existing) {
+      existing.quantity =
+        getProductQuantity(existing) + getProductQuantity(product);
+      existing.details.push(...details);
+      existing.image ||= product.image;
+    } else {
+      productsByType.set(key, {
+        ...product,
+        quantity: getProductQuantity(product),
+        details: [...details],
+      });
+    }
+  }
+
+  return Array.from(productsByType.values());
+}
+
+function aggregateAmmunitionByType(items: AmmunitionItem[]) {
+  const groupedItems = new Map<string, GroupedAmmunition>();
+
+  for (const item of items) {
+    const name = item.product?.name?.trim() || "";
+    const category = item.product?.category?.name?.trim() || "";
+    const unit = item.unit?.trim() || "viên";
+    const key = name
+      ? JSON.stringify([
+          category.toLocaleLowerCase("vi"),
+          name.toLocaleLowerCase("vi"),
+          unit.toLocaleLowerCase("vi"),
+        ])
+      : `product-${item.productId ?? item.id}`;
+    const existing = groupedItems.get(key);
+
+    if (existing) {
+      existing.quantity += Number(item.quantity) || 0;
+      if (item.batch && !existing.batches.includes(item.batch)) {
+        existing.batches.push(item.batch);
+      }
+      if (
+        typeof item.productionYear === "number" &&
+        !existing.productionYears.includes(item.productionYear)
+      ) {
+        existing.productionYears.push(item.productionYear);
+      }
+      continue;
+    }
+
+    groupedItems.set(key, {
+      id: item.id,
+      item,
+      quantity: Number(item.quantity) || 0,
+      unit,
+      batches: item.batch ? [item.batch] : [],
+      productionYears:
+        typeof item.productionYear === "number" ? [item.productionYear] : [],
+    });
+  }
+
+  return Array.from(groupedItems.values());
 }
 
 export default function DashboardCategory() {
@@ -128,14 +221,22 @@ export default function DashboardCategory() {
   }, []);
 
   const units = useMemo<UnitSummary[]>(() => {
+    const aggregateProducts = aggregateProductsByType(
+      currentProducts.concat(
+        children.flatMap((child) => child.products),
+      ),
+    );
+    const childAmmunition = children.flatMap(
+      (child) => child.ammunition || [],
+    );
     const currentUnit: UnitSummary = {
       id: `current-${currentUser.tenantId ?? currentUser.id ?? "user"}`,
       name: "Tài khoản hiện tại",
       accounts: [
         currentUser.username || currentUser.fullName || "Đang đăng nhập",
       ],
-      products: currentProducts,
-      ammunition: currentAmmunition,
+      products: aggregateProducts,
+      ammunition: [...currentAmmunition, ...childAmmunition],
     };
 
     const childUnits = children.map((child) => ({
@@ -155,6 +256,36 @@ export default function DashboardCategory() {
   const activeUnitId = selectedUnit?.id ?? "";
   const ammunitionCategory = isAmmunitionCategory(category);
 
+  function openAmmunitionProduct(item: AmmunitionItem) {
+    const productId = item.productId ?? item.product?.id;
+    if (!productId) {
+      toast.error("Không xác định được loại đạn để mở chi tiết");
+      return;
+    }
+
+    const currentProduct = currentProducts.find(
+      (product) => product.id === productId,
+    );
+    const childProduct = children
+      .flatMap((child) => child.products)
+      .find((product) => product.id === productId);
+    const product =
+      currentProduct ||
+      childProduct || {
+        id: productId,
+        name: item.product?.name || "Loại đạn",
+        category: item.product?.category,
+        details: [],
+      };
+
+    navigate(`/products/${productId}`, {
+      state: {
+        product,
+        readOnly: !currentProduct,
+      },
+    });
+  }
+
   const filteredProducts = ammunitionCategory
     ? []
     : (selectedUnit?.products.filter((product) =>
@@ -164,6 +295,7 @@ export default function DashboardCategory() {
   const filteredAmmunition = ammunitionCategory
     ? (selectedUnit?.ammunition ?? [])
     : [];
+  const groupedAmmunition = aggregateAmmunitionByType(filteredAmmunition);
 
   const productsPerPage = 5;
 
@@ -178,9 +310,10 @@ export default function DashboardCategory() {
         0,
       )
     : filteredProducts.reduce(
-        (sum, product) => sum + product.details.length,
+        (sum, product) => sum + getProductQuantity(product),
         0,
       );
+  const statImage = getDashboardStatImage(category);
 
   useEffect(() => {
     setProductPage(0);
@@ -204,7 +337,7 @@ export default function DashboardCategory() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1600px] space-y-5 pb-6">
+    <div className="mx-auto w-full max-w-6xl space-y-5 px-1 pb-6">
       {/* HEADER */}
       <div className="space-y-3 mt-2">
         {/* <Link
@@ -258,7 +391,17 @@ export default function DashboardCategory() {
               </div>
 
               {/* TỔNG SỐ LƯỢNG */}
-              <div className="relative overflow-hidden rounded-xl border border-blue-100 bg-blue-50 p-5">
+              <div className="relative isolate overflow-hidden rounded-xl border border-blue-100 bg-blue-50 p-5">
+                <img
+                  src={statImage}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 -z-20 h-full w-full object-cover opacity-80"
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 -z-10 bg-gradient-to-r from-blue-50/95 via-blue-50/85 to-blue-50/60"
+                />
                 <div className="relative z-10 flex items-center justify-between">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-wider text-blue-700">
@@ -276,15 +419,10 @@ export default function DashboardCategory() {
                     </p>
                   </div>
 
-                  <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-white text-blue-600 shadow-sm">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-white/90 text-blue-600 shadow-sm backdrop-blur-sm">
                     <Boxes size={28} />
                   </div>
                 </div>
-
-                <Boxes
-                  size={110}
-                  className="absolute -bottom-8 -right-5 text-blue-200/40"
-                />
               </div>
             </section>
 
@@ -302,52 +440,88 @@ export default function DashboardCategory() {
 
                 <div className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
                   {ammunitionCategory
-                    ? `${filteredAmmunition.length} lô đạn`
+                    ? `${groupedAmmunition.length} loại đạn`
                     : `${filteredProducts.length} loại khí tài`}
                 </div>
               </div>
 
-              {filteredAmmunition.length > 0 ? (
-                <TableContainer component={Paper} elevation={0}>
-                  <Table size="medium" aria-label="Thống kê đạn dược">
+              {groupedAmmunition.length > 0 ? (
+                <TableContainer component={Paper} elevation={0} sx={{ borderRadius: 0 }}>
+                  <Table size="small" aria-label="Thống kê đạn dược" sx={{ tableLayout: "fixed" }}>
                     <TableHead>
-                      <TableRow sx={{ bgcolor: "#f8fafc" }}>
-                        <TableCell sx={{ fontWeight: 700, color: "#475569" }}>
+                      <TableRow sx={{ bgcolor: "#f8fafc", "& th": { borderBottomColor: "#e2e8f0", py: 1.5 } }}>
+                        <TableCell sx={{ fontWeight: 700, color: "#475569", width: 64 }}>
+                          STT
+                        </TableCell>
+
+                        <TableCell sx={{ fontWeight: 700, color: "#475569", width: "32%" }}>
                           Loại đạn
                         </TableCell>
 
-                        <TableCell sx={{ fontWeight: 700, color: "#475569" }}>
-                          Lô / năm sản xuất
+                        <TableCell sx={{ fontWeight: 700, color: "#475569", width: "16%" }}>
+                          Lô
+                        </TableCell>
+
+                        <TableCell sx={{ fontWeight: 700, color: "#475569", width: "16%" }}>
+                          Năm sản xuất
                         </TableCell>
 
                         <TableCell
                           align="right"
-                          sx={{ fontWeight: 700, color: "#475569" }}
+                          sx={{ fontWeight: 700, color: "#475569", width: "18%" }}
                         >
                           Số lượng
+                        </TableCell>
+
+                        <TableCell
+                          align="center"
+                          sx={{ fontWeight: 700, color: "#475569", width: "18%" }}
+                        >
+                          Thao tác
                         </TableCell>
                       </TableRow>
                     </TableHead>
 
                     <TableBody>
-                      {filteredAmmunition.map((item) => (
-                        <TableRow key={item.id} hover>
+                      {groupedAmmunition.map((group, index) => (
+                        <TableRow key={group.id} hover>
+                          <TableCell sx={{ color: "#64748b" }}>
+                            {index + 1}
+                          </TableCell>
+
                           <TableCell sx={{ fontWeight: 600, color: "#334155" }}>
-                            {item.product?.name || "Loại đạn"}
+                            {group.item.product?.name || "Loại đạn"}
                           </TableCell>
 
                           <TableCell sx={{ color: "#64748b" }}>
-                            Lô {item.batch || "—"}
-                            {item.productionYear
-                              ? ` · Năm ${item.productionYear}`
-                              : ""}
+                            {group.batches.join(", ") || "—"}
+                          </TableCell>
+
+                          <TableCell sx={{ color: "#64748b" }}>
+                            {group.productionYears.join(", ") || "—"}
                           </TableCell>
 
                           <TableCell
                             align="right"
                             sx={{ fontWeight: 700, color: "#1e40af" }}
                           >
-                            {item.quantity} {item.unit || "viên"}
+                            {group.quantity.toLocaleString("vi-VN")} {group.unit}
+                          </TableCell>
+
+                          <TableCell align="center">
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              startIcon={<Eye size={15} />}
+                              onClick={() => openAmmunitionProduct(group.item)}
+                              sx={{
+                                minWidth: 112,
+                                textTransform: "none",
+                                fontWeight: 700,
+                              }}
+                            >
+                              Xem chi tiết
+                            </Button>
                           </TableCell>
                         </TableRow>
                       ))}
@@ -355,37 +529,38 @@ export default function DashboardCategory() {
                   </Table>
                 </TableContainer>
               ) : filteredProducts.length > 0 ? (
-                <TableContainer component={Paper} elevation={0}>
+                <TableContainer component={Paper} elevation={0} sx={{ borderRadius: 0 }}>
                   <Table
-                    size="medium"
+                    size="small"
                     aria-label="Thống kê khí tài theo danh mục"
+                    sx={{ tableLayout: "fixed" }}
                   >
                     <TableHead>
-                      <TableRow sx={{ bgcolor: "#f8fafc" }}>
+                      <TableRow sx={{ bgcolor: "#f8fafc", "& th": { borderBottomColor: "#e2e8f0", py: 1.5 } }}>
                         <TableCell
-                          sx={{ fontWeight: 700, color: "#475569", width: 70 }}
+                          sx={{ fontWeight: 700, color: "#475569", width: 64 }}
                         >
                           STT
                         </TableCell>
 
-                        <TableCell sx={{ fontWeight: 700, color: "#475569" }}>
+                        <TableCell sx={{ fontWeight: 700, color: "#475569", width: "38%" }}>
                           Loại khí tài
                         </TableCell>
 
-                        <TableCell sx={{ fontWeight: 700, color: "#475569" }}>
+                        <TableCell sx={{ fontWeight: 700, color: "#475569", width: "20%" }}>
                           Danh mục
                         </TableCell>
 
                         <TableCell
                           align="right"
-                          sx={{ fontWeight: 700, color: "#475569" }}
+                          sx={{ fontWeight: 700, color: "#475569", width: "12%" }}
                         >
                           Số lượng
                         </TableCell>
 
                         <TableCell
                           align="center"
-                          sx={{ fontWeight: 700, color: "#475569", width: 160 }}
+                          sx={{ fontWeight: 700, color: "#475569", width: 130 }}
                         >
                           Thao tác
                         </TableCell>
@@ -394,28 +569,28 @@ export default function DashboardCategory() {
 
                     <TableBody>
                       {paginatedProducts.map((product, index) => (
-                        <TableRow key={product.id} hover>
-                          <TableCell sx={{ color: "#64748b" }}>
+                        <TableRow key={product.id} hover sx={{ "& td": { py: 1.25 } }}>
+                          <TableCell sx={{ color: "#64748b", width: 64 }}>
                             {String(
                               productPage * productsPerPage + index + 1,
                             ).padStart(2, "0")}
                           </TableCell>
 
                           <TableCell>
-                            <div className="flex min-w-0 items-center gap-3 py-1">
+                            <div className="flex min-w-0 items-center gap-2.5 py-0.5">
                               {product.image ? (
                                 <img
                                   src={product.image}
                                   alt=""
-                                  className="h-11 w-12 shrink-0 rounded-lg border border-slate-200 object-cover"
+                                  className="h-9 w-10 shrink-0 rounded-md border border-slate-200 object-cover"
                                 />
                               ) : (
-                                <span className="flex h-11 w-12 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
-                                  <Package size={21} />
+                                <span className="flex h-9 w-10 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-400">
+                                  <Package size={18} />
                                 </span>
                               )}
 
-                              <span className="font-semibold text-slate-800">
+                              <span className="truncate text-sm font-semibold text-slate-800" title={product.name}>
                                 {product.name}
                               </span>
                             </div>
@@ -429,22 +604,23 @@ export default function DashboardCategory() {
                             align="right"
                             sx={{ fontWeight: 700, color: "#1e40af" }}
                           >
-                            {product.details.length}
+                            {getProductQuantity(product)}
                           </TableCell>
 
                           <TableCell align="center">
-                            <button
-                              type="button"
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              startIcon={<Eye size={15} />}
                               onClick={() =>
                                 navigate(`/products/${product.id}`, {
                                   state: { product },
                                 })
                               }
-                              className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-700 transition hover:bg-blue-50"
+                              sx={{ minWidth: 112, textTransform: "none", fontWeight: 700 }}
                             >
-                              <Eye size={16} />
                               Xem chi tiết
-                            </button>
+                            </Button>
                           </TableCell>
                         </TableRow>
                       ))}

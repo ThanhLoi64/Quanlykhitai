@@ -1,5 +1,6 @@
 import { Code2, GitBranch, Home, LayoutDashboard, LogOut, Shield, Users } from "lucide-react";
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import ThemeToggle from "./ThemeToggle";
 
 const adminNavigation = [
   { to: "/admin", label: "Tổng quan", icon: LayoutDashboard, end: true },
@@ -108,9 +109,12 @@ export default function AdminLayout() {
                 <p className="hidden text-xs text-slate-500 sm:block">Trung tâm quản trị hệ thống</p>
               </div>
             </div>
-            <span className="rounded border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[11px] font-bold tracking-wide text-cyan-800">
-              SYSADMIN
-            </span>
+            <div className="flex items-center gap-2">
+              <ThemeToggle />
+              <span className="rounded border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[11px] font-bold tracking-wide text-cyan-800">
+                SYSADMIN
+              </span>
+            </div>
           </div>
           <nav aria-label="Điều hướng quản trị trên thiết bị nhỏ" className="flex gap-1 overflow-x-auto border-t border-slate-100 px-3 py-2 md:hidden">
             {adminNavigation.map(({ to, label, icon: Icon, end }) => (

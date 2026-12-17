@@ -11,6 +11,7 @@ import {
   Query,
   ParseIntPipe,
   DefaultValuePipe,
+  BadRequestException,
 } from '@nestjs/common';
 import { InventoryService } from './inventory.service';
 import { CreateInventoryDto } from './dto/create-inventory.dto';
@@ -20,7 +21,11 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { LogService } from '../log/log.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
-import { CreateTransferBatchDto, CreateTransferDto } from './dto/create-transfer.dto';
+import {
+  CreateTransferBatchDto,
+  CreateTransferDto,
+  MoveInventoryWarehouseDto,
+} from './dto/create-transfer.dto';
 
 @ApiBearerAuth()
 @ApiTags('Inventory')
@@ -134,6 +139,16 @@ export class InventoryController {
     return this.service.deleteTransfer(req.user, Number(id));
   }
 
+  @Patch('move-warehouse')
+  async moveWarehouse(@Req() req: any, @Body() dto: MoveInventoryWarehouseDto) {
+    const result = await this.service.moveWarehouse(dto);
+    await this.logService.create(req.user, 'Chuyển đầu mối khí tài', {
+      warehouseId: dto.warehouseId,
+      productDetailIds: dto.productDetailIds,
+    });
+    return result;
+  }
+
   @Post()
   async create(@Req() req: any, @Body() dto: CreateInventoryDto) {
     const created = await this.service.create(dto);
@@ -149,10 +164,14 @@ export class InventoryController {
 
   @Post('import')
   async import(@Req() req: any, @Body() rows: ImportInventoryItemDto[]) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw new BadRequestException('File Excel không có dòng dữ liệu để nhập');
+    }
     const result = await this.service.importFromExcel(rows);
     await this.logService.create(req.user, 'Import kho', {
       count: rows.length,
-      createdIds: result.map((item: any) => item.id),
+      createdIds: result.created.map((item: any) => item.id),
+      failedRows: result.failures.length,
     });
     return result;
   }

@@ -416,8 +416,22 @@ export class AdminAccountsService {
               ],
             },
           });
+          const collectiveRegistrations = await transaction.collectiveRegistration.deleteMany({
+            where: {
+              OR: [
+                { tenantId: target.tenantId },
+                { detail: { is: { tenantId: target.tenantId } } },
+                { owner: { is: { tenantId: target.tenantId } } },
+              ],
+            },
+          });
           const ammunition = await transaction.ammunition.deleteMany({
-            where: { tenantId: target.tenantId },
+            where: {
+              OR: [
+                { tenantId: target.tenantId },
+                { product: { is: { tenantId: target.tenantId } } },
+              ],
+            },
           });
           const productDetails = await transaction.productDetail.deleteMany({
             where: { tenantId: target.tenantId },
@@ -441,6 +455,7 @@ export class AdminAccountsService {
             transfers: transfers.count,
             registrations: registrations.count,
             repairs: repairs.count,
+            collectiveRegistrations: collectiveRegistrations.count,
             ammunition: ammunition.count,
             productDetails: productDetails.count,
             products: products.count,
