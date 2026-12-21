@@ -15,6 +15,7 @@ import { UpdateProductDto } from './dto/update-product.dto';
 
 export type ProductVariantInput = {
   id?: number;
+  weaponType?: string;
   classification?: string;
   origin?: string;
   note?: string;
@@ -88,19 +89,25 @@ export class ProductService {
       throw new BadRequestException('Danh sách Khí tài không hợp lệ');
     }
 
+    const transferToAll = dto.transferToAll === true;
     const toUserId = Number(dto.toUserId);
-    if (!Number.isInteger(toUserId) || toUserId <= 0) {
+    if (!transferToAll && (!Number.isInteger(toUserId) || toUserId <= 0)) {
       throw new BadRequestException(
         `ID tài khoản nhận không hợp lệ: ${String(dto.toUserId)}`,
       );
     }
 
-    const [recipient, products] = await Promise.all([
+    const [recipients, products] = await Promise.all([
       this.prisma.runWithoutTenant(async () =>
-        await this.prisma.user.findFirst({
-          where: { id: toUserId, isActive: true },
-          select: { id: true, tenantId: true },
-        }),
+        transferToAll
+          ? await this.prisma.user.findMany({
+              where: { isActive: true, tenantId: { not: sourceTenantId } },
+              select: { id: true, tenantId: true },
+            })
+          : await this.prisma.user.findMany({
+              where: { id: toUserId, isActive: true },
+              select: { id: true, tenantId: true },
+            }),
       ),
       this.prisma.product.findMany({
         where: { id: { in: productIds } },
@@ -108,10 +115,10 @@ export class ProductService {
       }),
     ]);
 
-    if (!recipient) {
+    if (recipients.length === 0) {
       throw new BadRequestException('Không tìm thấy tài khoản nhận hoặc tài khoản đã bị khóa');
     }
-    if (recipient.tenantId === sourceTenantId) {
+    if (recipients.some((recipient) => recipient.tenantId === sourceTenantId)) {
       throw new BadRequestException(
         'Tài khoản nhận thuộc cùng đơn vị hiện tại; chỉ có thể chuyển Khí tài sang đơn vị khác',
       );
@@ -131,59 +138,69 @@ export class ProductService {
       productKeys.add(key);
     }
 
+    const destinationTenantIds = [
+      ...new Set(recipients.map((recipient) => recipient.tenantId)),
+    ];
+
     const created = await this.prisma.runWithoutTenant(async () =>
       await this.prisma.$transaction(async (transaction) => {
-        const transferredProducts: Array<{ id: number; name: string }> = [];
-        for (const product of products) {
-          let category = await transaction.category.findFirst({
-            where: {
-              tenantId: recipient.tenantId,
-              name: { equals: product.category.name, mode: 'insensitive' },
-            },
-          });
-          if (!category) {
-            category = await transaction.category.create({
-              data: {
-                name: product.category.name,
-                description: product.category.description,
-                tenantId: recipient.tenantId,
+        const transferredProducts: Array<{ id: number; name: string; tenantId: number }> = [];
+        for (const destinationTenantId of destinationTenantIds) {
+          for (const product of products) {
+            let category = await transaction.category.findFirst({
+              where: {
+                tenantId: destinationTenantId,
+                name: { equals: product.category.name, mode: 'insensitive' },
               },
             });
-          }
+            if (!category) {
+              category = await transaction.category.create({
+                data: {
+                  name: product.category.name,
+                  description: product.category.description,
+                  tenantId: destinationTenantId,
+                },
+              });
+            }
 
-          const existingProduct = await transaction.product.findFirst({
-            where: {
-              tenantId: recipient.tenantId,
-              categoryId: category.id,
-              name: { equals: product.name.trim(), mode: 'insensitive' },
-            },
-            select: { id: true },
-          });
-          if (existingProduct) {
-            throw new ConflictException(
-              `Đơn vị nhận đã có Khí tài "${product.name}" trong danh mục "${category.name}"`,
-            );
-          }
+            const existingProduct = await transaction.product.findFirst({
+              where: {
+                tenantId: destinationTenantId,
+                categoryId: category.id,
+                name: { equals: product.name.trim(), mode: 'insensitive' },
+              },
+              select: { id: true },
+            });
+            if (existingProduct) {
+              if (!transferToAll) {
+                throw new ConflictException(
+                  `Đơn vị nhận đã có Khí tài "${product.name}" trong danh mục "${category.name}"`,
+                );
+              }
+              continue;
+            }
 
-          const copy = await transaction.product.create({
-            data: {
-              name: product.name,
-              unit: product.unit,
-              classification: product.classification,
-              quantity: 0,
-              storageLocation: product.storageLocation,
-              note: product.note,
-              origin: product.origin,
-              usageHistory: product.usageHistory,
-              documents: product.documents,
-              image: product.image,
-              imageFileId: product.imageFileId,
-              categoryId: category.id,
-              tenantId: recipient.tenantId,
-            },
-            select: { id: true, name: true },
-          });
-          transferredProducts.push(copy);
+            const copy = await transaction.product.create({
+              data: {
+                name: product.name,
+                unit: product.unit,
+                weaponType: product.weaponType,
+                classification: product.classification,
+                quantity: 0,
+                storageLocation: product.storageLocation,
+                note: product.note,
+                origin: product.origin,
+                usageHistory: product.usageHistory,
+                documents: product.documents,
+                image: product.image,
+                imageFileId: product.imageFileId,
+                categoryId: category.id,
+                tenantId: destinationTenantId,
+              },
+              select: { id: true, name: true, tenantId: true },
+            });
+            transferredProducts.push(copy);
+          }
         }
 
         return transferredProducts;
@@ -306,6 +323,7 @@ status:"AVAILABLE"
             data: {
               name: dto.name,
               unit: dto.unit,
+              weaponType: variant.weaponType || null,
               classification: variant.classification || null,
               quantity: 0,
               storageLocation: dto.storageLocation || null,
@@ -420,6 +438,7 @@ status:"AVAILABLE"
         const data = {
           name: dto.name,
           unit: dto.unit,
+          weaponType: variant.weaponType || null,
           classification: variant.classification || null,
           storageLocation: dto.storageLocation || null,
           note: variant.note || null,
@@ -476,6 +495,8 @@ status:"AVAILABLE"
         name:dto.name,
 
         unit:dto.unit,
+
+        weaponType:dto.weaponType,
 
         // nếu schema có classification thì giữ
         classification:dto.classification,
@@ -555,6 +576,8 @@ undefined
         name:dto.name,
 
         unit:dto.unit,
+
+        weaponType:dto.weaponType,
 
         classification:dto.classification,
 

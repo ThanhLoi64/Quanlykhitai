@@ -104,16 +104,23 @@ $ pnpm run test:cov
 
 ## Deployment
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+### Windows package for a local PostgreSQL server
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Build a ZIP containing the compiled API, production dependencies, Prisma migrations,
+and Windows launch scripts from the workspace root:
 
 ```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
+pnpm install
+pnpm --filter api package:windows
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+The output is `apps/api/release/QuanLyKhiTai-Backend-Windows.zip`. Transfer and
+extract it on the Windows machine, configure `.env` from `.env.example`, then run
+`migrate.bat` once and `start.bat` to launch the API. The target machine needs
+64-bit Node.js 22 LTS and PostgreSQL; see the packaged `README.md` for details.
+
+Set a unique `JWT_SECRET` in production. Startup fails when it is missing, while
+development retains the existing fallback for compatibility. Keep `.env` private.
 
 ## Resources
 

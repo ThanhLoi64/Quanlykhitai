@@ -20,6 +20,7 @@ type ProductDetailSearchFilters = {
 	type?: string;
 	batch?: string;
 	productionYear?: string;
+	manufacturer?: string;
 };
 
 @Injectable()
@@ -77,6 +78,8 @@ orderBy:{
 								{ registrations: { some: { owner: { fullName: { contains: value, mode: 'insensitive' } } } } },
 							],
 						}
+					: field === 'manufacturer'
+						? {}
 					: { product: { name: { contains: value, mode: 'insensitive' } } }
 			: {};
 
@@ -178,7 +181,9 @@ orderBy:{
 			});
 		}
 
-	const weaponSearch = type !== 'ammunition'
+	const weaponSearch = type !== 'ammunition' &&
+		field !== 'manufacturer' &&
+		!filters.manufacturer?.trim()
 		? this.prisma.productDetail.findMany({
 		where: conditions.length ? { AND: conditions } : {},
 		include: {
@@ -224,10 +229,15 @@ orderBy:{
 			}
 			ammunitionConditions.push({ productionYear });
 		}
+		if (filters.manufacturer?.trim()) {
+			ammunitionConditions.push({ manufacturer: contains(filters.manufacturer) });
+		}
 		if (value && field === 'owner') {
 			ammunitionMatchesFilters = false;
 		} else if (value && field === 'serial') {
 			ammunitionConditions.push({ batch: contains(value) });
+		} else if (value && field === 'manufacturer') {
+			ammunitionConditions.push({ manufacturer: contains(value) });
 		} else if (value) {
 			ammunitionConditions.push({ product: { name: contains(value) } });
 		}

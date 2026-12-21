@@ -84,6 +84,7 @@ export default function Layout() {
   const [inventoryMenuOpen, setInventoryMenuOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchField, setSearchField] = useState("product");
   const [connectionState, setConnectionState] =
     useState<ConnectionState>("checking");
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -111,7 +112,9 @@ export default function Layout() {
     event.preventDefault();
     const query = searchQuery.trim();
     if (!query) return;
-    navigate(`/weapon-search?field=product&q=${encodeURIComponent(query)}`);
+    navigate(
+      `/weapon-search?field=${encodeURIComponent(searchField)}&q=${encodeURIComponent(query)}`,
+    );
   };
 
   const handleLogout = () => {
@@ -606,15 +609,34 @@ export default function Layout() {
         <header className="theme-chrome theme-chrome-divider sticky top-0 z-40 flex min-h-16 items-center gap-4 border-b px-5 py-3 shadow-sm sm:px-8">
           <form
             onSubmit={handleSearch}
-            className="flex w-44 shrink-0 gap-1.5 sm:w-64 lg:w-72"
+            className="flex w-56 shrink-0 gap-1.5 sm:w-80 lg:w-96"
           >
+            <select
+              value={searchField}
+              onChange={(event) => setSearchField(event.target.value)}
+              aria-label="Điều kiện tìm kiếm"
+              className="theme-chrome-field theme-chrome-text max-w-28 rounded-lg border px-2 text-xs outline-none focus:border-cyan-400 sm:text-sm"
+            >
+              <option value="product">Tên khí tài</option>
+              <option value="serial">Số hiệu</option>
+              <option value="owner">Quân nhân</option>
+              <option value="manufacturer">Xưởng đạn</option>
+            </select>
             <label className="theme-chrome-field flex min-w-0 flex-1 items-center rounded-lg border px-2.5 transition-colors focus-within:border-cyan-400">
               <Search size={16} className="theme-chrome-muted shrink-0" />
               <input
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Tìm khí tài..."
-                aria-label="Tìm kiếm khí tài"
+                placeholder={
+                  searchField === "serial"
+                    ? "Tìm số hiệu..."
+                    : searchField === "owner"
+                      ? "Tìm quân nhân..."
+                      : searchField === "manufacturer"
+                        ? "Tìm xưởng đạn..."
+                      : "Tìm khí tài..."
+                }
+                aria-label="Từ khóa tìm kiếm"
                 className="theme-chrome-text min-w-0 flex-1 bg-transparent px-2 py-2 text-sm outline-none placeholder:text-slate-400"
               />
             </label>

@@ -14,6 +14,12 @@ export class CreateProductDto {
   unit!: string;
 
   @ApiPropertyOptional({
+    example: 'Súng trường',
+    description: 'Loại vũ khí',
+  })
+  weaponType?: string;
+
+  @ApiPropertyOptional({
     example: 'Loại A',
     description: 'Phân loại',
   })

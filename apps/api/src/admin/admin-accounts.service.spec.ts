@@ -22,6 +22,8 @@ describe('AdminAccountsService', () => {
         findUnique: jest.fn(),
         findMany: jest.fn(),
         update: jest.fn(),
+        count: jest.fn(),
+        delete: jest.fn(),
       },
       transfer: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
       registration: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
@@ -29,10 +31,16 @@ describe('AdminAccountsService', () => {
       collectiveRegistration: { deleteMany: jest.fn().mockResolvedValue({ count: 11 }) },
       ammunition: { deleteMany: jest.fn().mockResolvedValue({ count: 4 }) },
       productDetail: { deleteMany: jest.fn().mockResolvedValue({ count: 5 }) },
-      product: { deleteMany: jest.fn().mockResolvedValue({ count: 6 }) },
       owner: { deleteMany: jest.fn().mockResolvedValue({ count: 7 }) },
       warehouse: { deleteMany: jest.fn().mockResolvedValue({ count: 8 }) },
-      category: { deleteMany: jest.fn().mockResolvedValue({ count: 9 }) },
+      category: {
+        findMany: jest.fn().mockResolvedValue([{ id: 34 }]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 9 }),
+      },
+      product: {
+        findMany: jest.fn().mockResolvedValue([{ id: 114 }]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 6 }),
+      },
       appLog: {
         deleteMany: jest.fn().mockResolvedValue({ count: 10 }),
         create: jest.fn().mockResolvedValue({}),
@@ -61,6 +69,7 @@ describe('AdminAccountsService', () => {
     transaction.user.create = prisma.user.create;
     transaction.user.findMany = prisma.user.findMany;
     transaction.user.update = prisma.user.update;
+    transaction.user.count = prisma.user.count;
     service = new AdminAccountsService(prisma);
   });
 
@@ -236,6 +245,7 @@ describe('AdminAccountsService', () => {
           { productDetail: { is: { tenantId: 42 } } },
           { ammunition: { is: { tenantId: 42 } } },
           { product: { is: { tenantId: 42 } } },
+          { productId: { in: [114] } },
         ],
       },
     });
@@ -246,6 +256,20 @@ describe('AdminAccountsService', () => {
           { detail: { is: { tenantId: 42 } } },
           { owner: { is: { tenantId: 42 } } },
           { product: { is: { tenantId: 42 } } },
+          { productId: { in: [114] } },
+        ],
+      },
+    });
+    expect(transaction.category.findMany).toHaveBeenCalledWith({
+      where: { tenantId: 42 },
+      select: { id: true },
+    });
+    expect(transaction.product.findMany).toHaveBeenCalled();
+    expect(transaction.product.deleteMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { tenantId: 42 },
+          { categoryId: { in: [34] } },
         ],
       },
     });
@@ -274,13 +298,22 @@ describe('AdminAccountsService', () => {
         OR: [
           { tenantId: 42 },
           { product: { is: { tenantId: 42 } } },
+          { productId: { in: [114] } },
+        ],
+      },
+    });
+    expect(transaction.productDetail.deleteMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { tenantId: 42 },
+          { productId: { in: [114] } },
         ],
       },
     });
     expect(
       transaction.ammunition.deleteMany.mock.invocationCallOrder[0],
     ).toBeLessThan(transaction.product.deleteMany.mock.invocationCallOrder[0]);
-    for (const model of ['productDetail', 'product', 'owner', 'warehouse', 'category', 'appLog']) {
+    for (const model of ['owner', 'warehouse', 'appLog']) {
       expect(transaction[model].deleteMany).toHaveBeenCalledWith({ where: { tenantId: 42 } });
     }
     expect(prisma.user.update).not.toHaveBeenCalled();
@@ -331,5 +364,61 @@ describe('AdminAccountsService', () => {
       ),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('deletes an account after password and confirmation', async () => {
+    const passwordHash = await bcrypt.hash('correct-password', 4);
+    prisma.user.findUnique.mockResolvedValue({
+      password: passwordHash,
+      role: 'SYSADMIN',
+      isActive: true,
+    });
+    transaction.user.findUnique.mockResolvedValue({
+      id: 8,
+      username: 'unit-admin',
+      role: 'ADMIN',
+      isActive: true,
+      expiresAt: null,
+    });
+
+    const result = await service.deleteAccount(
+      { id: 1, username: 'root', tenantId: 1 },
+      8,
+      'xóa tài khoản unit-admin',
+      'correct-password',
+    );
+
+    expect(result).toEqual({ success: true, username: 'unit-admin' });
+    expect(transaction.user.delete).toHaveBeenCalledWith({ where: { id: 8 } });
+    expect(prisma.appLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'Xóa tài khoản' }),
+    }));
+  });
+
+  it('does not delete the last active SYSADMIN', async () => {
+    const passwordHash = await bcrypt.hash('correct-password', 4);
+    prisma.user.findUnique.mockResolvedValue({
+      password: passwordHash,
+      role: 'SYSADMIN',
+      isActive: true,
+    });
+    transaction.user.findUnique.mockResolvedValue({
+      id: 8,
+      username: 'root2',
+      role: 'SYSADMIN',
+      isActive: true,
+      expiresAt: null,
+    });
+    prisma.user.count.mockResolvedValue(0);
+
+    await expect(
+      service.deleteAccount(
+        { id: 1, username: 'root', tenantId: 1 },
+        8,
+        'xóa tài khoản root2',
+        'correct-password',
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(transaction.user.delete).not.toHaveBeenCalled();
   });
 });

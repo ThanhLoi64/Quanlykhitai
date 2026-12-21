@@ -345,6 +345,83 @@ export class AdminAccountsService {
     });
   }
 
+  async deleteAccount(
+    actor: AdminActor,
+    accountId: number,
+    confirmationInput: unknown,
+    passwordInput: unknown,
+  ) {
+    const confirmationText = this.requiredText(confirmationInput, 'Dòng xác nhận', 200);
+    if (typeof passwordInput !== 'string' || !passwordInput || passwordInput.length > 128) {
+      throw new BadRequestException('Mật khẩu không hợp lệ');
+    }
+
+    return this.prisma.runWithoutTenant(async () => {
+      const administrator = await this.prisma.user.findUnique({
+        where: { id: actor.id },
+        select: { password: true, role: true, isActive: true },
+      });
+      if (!administrator || administrator.role !== 'SYSADMIN' || !administrator.isActive) {
+        throw new ForbiddenException('Chỉ SYSADMIN đang hoạt động được xóa tài khoản');
+      }
+      if (!(await bcrypt.compare(passwordInput, administrator.password))) {
+        throw new UnauthorizedException('Mật khẩu không đúng');
+      }
+
+      const deleted = await this.prisma.$transaction(
+        async (transaction) => {
+          const target = await transaction.user.findUnique({
+            where: { id: accountId },
+            select: {
+              id: true,
+              username: true,
+              role: true,
+              isActive: true,
+              expiresAt: true,
+            },
+          });
+          if (!target) throw new NotFoundException('Không tìm thấy tài khoản');
+          if (target.id === actor.id) {
+            throw new ForbiddenException('Không thể xóa tài khoản đang đăng nhập');
+          }
+          if (
+            confirmationText.toLocaleLowerCase('vi-VN') !==
+            `xóa tài khoản ${target.username}`.toLocaleLowerCase('vi-VN')
+          ) {
+            throw new BadRequestException(
+              `Vui lòng nhập đúng dòng xác nhận: xóa tài khoản ${target.username}`,
+            );
+          }
+
+          const isEligibleSysadmin =
+            target.role === 'SYSADMIN' &&
+            target.isActive &&
+            (!target.expiresAt || target.expiresAt > new Date());
+          if (isEligibleSysadmin) {
+            const otherSysadmins = await transaction.user.count({
+              where: {
+                id: { not: target.id },
+                role: 'SYSADMIN',
+                isActive: true,
+                OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+              },
+            });
+            if (otherSysadmins === 0) {
+              throw new ForbiddenException('Phải duy trì ít nhất một SYSADMIN đang hoạt động');
+            }
+          }
+
+          await transaction.user.delete({ where: { id: target.id } });
+          return target;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+
+      await this.audit(actor, 'Xóa tài khoản', deleted.username);
+      return { success: true, username: deleted.username };
+    });
+  }
+
   async clearTenantData(
     actor: AdminActor,
     accountId: number,
@@ -385,6 +462,23 @@ export class AdminAccountsService {
             throw new BadRequestException(`Vui lòng nhập đúng dòng xác nhận: xóa ${target.username}`);
           }
 
+          const tenantCategories = await transaction.category.findMany({
+            where: { tenantId: target.tenantId },
+            select: { id: true },
+          });
+          const categoryIds = tenantCategories.map((category) => category.id);
+
+          const tenantProducts = await transaction.product.findMany({
+            where: {
+              OR: [
+                { tenantId: target.tenantId },
+                ...(categoryIds.length > 0 ? [{ categoryId: { in: categoryIds } }] : []),
+              ],
+            },
+            select: { id: true },
+          });
+          const productIds = tenantProducts.map((product) => product.id);
+
           const transfers = await transaction.transfer.deleteMany({
             where: {
               OR: [
@@ -395,6 +489,7 @@ export class AdminAccountsService {
                 { productDetail: { is: { tenantId: target.tenantId } } },
                 { ammunition: { is: { tenantId: target.tenantId } } },
                 { product: { is: { tenantId: target.tenantId } } },
+                ...(productIds.length > 0 ? [{ productId: { in: productIds } }] : []),
               ],
             },
           });
@@ -405,6 +500,7 @@ export class AdminAccountsService {
                 { detail: { is: { tenantId: target.tenantId } } },
                 { owner: { is: { tenantId: target.tenantId } } },
                 { product: { is: { tenantId: target.tenantId } } },
+                ...(productIds.length > 0 ? [{ productId: { in: productIds } }] : []),
               ],
             },
           });
@@ -430,14 +526,25 @@ export class AdminAccountsService {
               OR: [
                 { tenantId: target.tenantId },
                 { product: { is: { tenantId: target.tenantId } } },
+                ...(productIds.length > 0 ? [{ productId: { in: productIds } }] : []),
               ],
             },
           });
           const productDetails = await transaction.productDetail.deleteMany({
-            where: { tenantId: target.tenantId },
+            where: {
+              OR: [
+                { tenantId: target.tenantId },
+                ...(productIds.length > 0 ? [{ productId: { in: productIds } }] : []),
+              ],
+            },
           });
           const products = await transaction.product.deleteMany({
-            where: { tenantId: target.tenantId },
+            where: {
+              OR: [
+                { tenantId: target.tenantId },
+                ...(categoryIds.length > 0 ? [{ categoryId: { in: categoryIds } }] : []),
+              ],
+            },
           });
           const owners = await transaction.owner.deleteMany({
             where: { tenantId: target.tenantId },

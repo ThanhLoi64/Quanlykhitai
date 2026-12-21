@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowUp } from "lucide-react";
 import DashboardRecentExports from "./dashboard/DashboardRecentExports";
+import DashboardRecentImports from "./dashboard/DashboardRecentImports";
 import DashboardStats from "./dashboard/DashboardStats";
 import { useDashboardData } from "./dashboard/useDashboardData";
 
@@ -39,7 +40,10 @@ export default function Dashboard() {
         selectedType={dashboard.selectedAmmunitionType}
         onSelectType={dashboard.setSelectedAmmunitionType}
       /> */}
-         <DashboardRecentExports />
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+        <DashboardRecentExports />
+        <DashboardRecentImports />
+      </div>
       {/* <ChildUnitSummary
         children={dashboard.childSummary}
         selectedTenantId={dashboard.selectedChildTenantId}

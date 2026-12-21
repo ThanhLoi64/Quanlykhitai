@@ -53,6 +53,8 @@ export default function WeaponSearch() {
       id: `${item.recordType}-${item.id}`,
       recordType: item.recordType === "ammunition" ? "Đạn dược" : "Vũ khí - khí tài",
       productName: item.product?.name || "-",
+      manufacturer:
+        item.recordType === "ammunition" ? item.manufacturer || "-" : "-",
       serialNumber: item.serialNumber || item.batch || "-",
       warehouseName: item.warehouse?.name || "-",
       quantity: item.quantity === undefined ? "-" : `${item.quantity} ${item.unit || ""}`.trim(),
@@ -70,6 +72,7 @@ export default function WeaponSearch() {
   const columns: GridColDef[] = [
     { field: "recordType", headerName: "Loại", width: 150 },
     { field: "productName", headerName: "Tên vũ khí / đạn", flex: 1.2, minWidth: 190 },
+    { field: "manufacturer", headerName: "Xưởng sản xuất", flex: 1, minWidth: 150 },
     { field: "serialNumber", headerName: "Số hiệu / lô", flex: 1, minWidth: 140 },
     { field: "warehouseName", headerName: "Đầu mối", flex: 1, minWidth: 140 },
     { field: "quantity", headerName: "Số lượng", width: 120 },
@@ -105,7 +108,15 @@ export default function WeaponSearch() {
           onKeyDown={(event) => {
             if (event.key === "Enter") search();
           }}
-          placeholder={searchField === "product" ? "Nhập tên khí tài..." : searchField === "serial" ? "Nhập số hiệu..." : "Nhập họ tên quân nhân..."}
+          placeholder={
+            searchField === "product"
+              ? "Nhập tên khí tài..."
+              : searchField === "serial"
+                ? "Nhập số hiệu..."
+                : searchField === "manufacturer"
+                  ? "Nhập xưởng sản xuất đạn..."
+                  : "Nhập họ tên quân nhân..."
+          }
           className="min-w-0 flex-1 px-2 py-2 outline-none"
         />
         {query && (
@@ -122,6 +133,7 @@ export default function WeaponSearch() {
           <option value="product">Tên khí tài</option>
           <option value="serial">Số hiệu</option>
           <option value="owner">Quân nhân</option>
+          <option value="manufacturer">Xưởng đạn</option>
         </select>
         <Link
           to="/weapon-search/advanced"

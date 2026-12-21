@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -19,7 +19,7 @@ import { DataGrid } from "@mui/x-data-grid";
 import type { GridColDef } from "@mui/x-data-grid";
 import { toast } from "sonner";
 import api from "../api/api";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import ExportHistoryTable from "./ExportHistoryTable";
 import {
   productOriginKey,
@@ -70,6 +70,9 @@ function apiErrorMessage(error: unknown, fallback: string) {
 }
 
 export default function Export() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const prefilledExportHandled = useRef(false);
   const [products, setProducts] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [outgoing, setOutgoing] = useState<any[]>([]);
@@ -90,7 +93,7 @@ export default function Export() {
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<"export" | "history">("export");
   const [ammunition, setAmmunition] = useState<any[]>([]);
-  const exportMode = useLocation().pathname.endsWith("/ammunition") ? "ammunition" : "equipment";
+  const exportMode = location.pathname.endsWith("/ammunition") ? "ammunition" : "equipment";
 
   async function load() {
     try {
@@ -115,6 +118,54 @@ export default function Export() {
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    const state = location.state as
+      | { openExportForProductId?: number }
+      | null;
+    const targetProductId = Number(state?.openExportForProductId);
+    if (
+      prefilledExportHandled.current ||
+      !Number.isInteger(targetProductId) ||
+      targetProductId <= 0 ||
+      products.length === 0
+    ) {
+      return;
+    }
+
+    const targetProduct = products.find(
+      (item) => item.id === targetProductId,
+    );
+    if (!targetProduct) {
+      prefilledExportHandled.current = true;
+      toast.error("Không tìm thấy biến thể để xuất kho");
+      navigate(location.pathname, { replace: true, state: null });
+      return;
+    }
+
+    prefilledExportHandled.current = true;
+    queueMicrotask(() => {
+      setSelectionMode(exportMode);
+      setSelectedCategory(targetProduct.categoryId ?? targetProduct.category?.id ?? "all");
+      setExportProductTypeSelection(productTypeKey(targetProduct));
+      setExportProductOriginSelection(productOriginKey(targetProduct.origin));
+      setExportProductId(String(targetProduct.id));
+      setSelectedItemIds([]);
+      setAmmunitionQuantities({});
+      setProductSearchQuery("");
+      setRecipientUserId("");
+      setWarehouseId("");
+      setApprovalUserId("");
+      setExportDialogOpen(true);
+      navigate(location.pathname, { replace: true, state: null });
+    });
+  }, [
+    exportMode,
+    location.pathname,
+    location.state,
+    navigate,
+    products,
+  ]);
 
   const pendingByDetailId = useMemo(
     () => new Map(outgoing.filter((transfer) => transfer.status === "PENDING").map((transfer) => [transfer.productDetailId, transfer])),
@@ -193,7 +244,7 @@ export default function Export() {
   const ammunitionColumns: GridColDef[] = [
     { field: "stt", headerName: "STT", width: 80 },
     { field: "product", headerName: "Loại đạn", flex: 1, minWidth: 150 },
-    { field: "classification", headerName: "Biến thể / phân cấp", minWidth: 140 },
+    { field: "classification", headerName: "Phân cấp", minWidth: 140 },
     { field: "origin", headerName: "Xuất xứ", minWidth: 120 },
     { field: "batch", headerName: "Lô", minWidth: 150 },
     { field: "unit", headerName: "Đơn vị tính", width: 100 },
@@ -280,14 +331,6 @@ export default function Export() {
         .map((item) => [item.productId, item.product] as const),
     ).values(),
   ];
-  const exportVariantClassCounts = new Map<string, number>();
-  for (const product of exportVariants) {
-    const classification = product?.classification?.trim() || "";
-    exportVariantClassCounts.set(
-      classification,
-      (exportVariantClassCounts.get(classification) || 0) + 1,
-    );
-  }
   const selectedVariantItems = exportProductId
     ? selectableItems.filter(
         (item) => item.productId === Number(exportProductId),
@@ -358,9 +401,8 @@ export default function Export() {
 
   function exportVariantOptionLabel(product: any) {
     const classification = product?.classification?.trim() || "Chưa phân cấp";
-    return (exportVariantClassCounts.get(product?.classification?.trim() || "") || 0) > 1
-      ? `${classification} (Mã ${product.id})`
-      : classification;
+    const weaponType = product?.weaponType?.trim() || "Chưa rõ loại";
+    return `${classification} (${weaponType})`;
   }
 
   async function createExport() {
@@ -599,7 +641,7 @@ export default function Export() {
                   </select>
                 </label>
                 <label className="text-sm font-medium">
-                  Biến thể / phân cấp
+                  Phân cấp
                   <select
                     className="mt-1 w-full rounded border p-2"
                     value={exportProductId}
@@ -637,7 +679,7 @@ export default function Export() {
                       {exportMode === "ammunition" ? (
                         <>
                           <TableCell>Loại đạn</TableCell>
-                          <TableCell>Biến thể / phân cấp</TableCell>
+                          <TableCell>Phân cấp</TableCell>
                           <TableCell>Xuất xứ</TableCell>
                           <TableCell>Lô</TableCell>
                           <TableCell>Đơn vị</TableCell>

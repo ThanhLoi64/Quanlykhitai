@@ -4,6 +4,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtStrategy } from './jwt.strategy';
+import { JWT_SECRET } from './jwt-secret';
 
 
 @Module({
@@ -11,7 +12,7 @@ import { JwtStrategy } from './jwt.strategy';
 imports:[
  JwtModule.register({
    global:true,
-   secret:'SECRET_KEY_CHANGE_ME',
+   secret: JWT_SECRET,
    signOptions:{
      expiresIn:'1d'
    }

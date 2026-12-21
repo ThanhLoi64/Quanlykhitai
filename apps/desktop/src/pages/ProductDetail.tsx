@@ -4,7 +4,11 @@ import api from "../api/api";
 import qbz95 from "../assets/img-weapons-qbz95.webp";
 import { ScanSearch } from "lucide-react";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
-import { Dialog, DialogContent, DialogTitle } from "@mui/material";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from "@mui/material";
 import ReactCountryFlag from "react-country-flag";
 import { toast } from "sonner";
 
@@ -40,9 +44,11 @@ type AmmunitionStock = {
   product?: {
     id?: number;
     name?: string | null;
+    weaponType?: string | null;
     unit?: string | null;
     classification?: string | null;
     origin?: string | null;
+    note?: string | null;
     category?: { name?: string | null } | null;
   } | null;
   warehouse?: { name?: string | null } | null;
@@ -60,6 +66,7 @@ type ProductVariant = {
   unit?: string | null;
   category?: { name?: string | null } | null;
   image?: string | null;
+  weaponType?: string | null;
   classification?: string | null;
   quantity?: number | null;
   origin?: string | null;
@@ -86,6 +93,7 @@ type ChildUnit = {
 type ProductVariantRow = {
   key: string;
   variant: ProductVariant;
+  variants: ProductVariant[];
   levelCounts: number[];
   totalQuantity: number;
   accountUsernames: string[];
@@ -113,7 +121,6 @@ const stockColumns: GridColDef<StockDetail>[] = [
 ];
 
 const ammunitionStockColumns: GridColDef<AmmunitionStock>[] = [
-  { field: "batch", headerName: "Lô", minWidth: 120, flex: 0.8 },
   {
     field: "productName",
     headerName: "Loại đạn",
@@ -121,11 +128,18 @@ const ammunitionStockColumns: GridColDef<AmmunitionStock>[] = [
     flex: 1.2,
     valueGetter: (_, row) => row.product?.name || "—",
   },
+  { field: "batch", headerName: "Lô", minWidth: 120, flex: 0.8 },
   {
     field: "productionYear",
     headerName: "Năm sản xuất",
     minWidth: 130,
     valueGetter: (_, row) => row.productionYear || "—",
+  },
+  {
+    field: "manufacturer",
+    headerName: "Xưởng sản xuất",
+    minWidth: 150,
+    valueGetter: (_, row) => row.manufacturer || "—",
   },
   {
     field: "quantity",
@@ -134,13 +148,12 @@ const ammunitionStockColumns: GridColDef<AmmunitionStock>[] = [
     valueGetter: (_, row) => `${row.quantity} ${row.unit || "viên"}`,
   },
   {
-    field: "manufacturer",
-    headerName: "Xưởng sản xuất",
-    minWidth: 150,
-    valueGetter: (_, row) => row.manufacturer || "—",
+    field: "unitName",
+    headerName: "Đơn vị",
+    minWidth: 170,
+    flex: 1,
+    valueGetter: (_, row) => row.accountUsername || "—",
   },
-  { field: "unitName", headerName: "Đơn vị", minWidth: 170, flex: 1 },
-  { field: "accountUsername", headerName: "Tài khoản", minWidth: 180, flex: 1 },
   {
     field: "warehouse",
     headerName: "Kho",
@@ -264,13 +277,14 @@ function countryCode(country?: string | null) {
 
 function isAmmunitionProduct(product: ProductVariant) {
   const productType = product.category?.name || product.name || "";
-  return /đạn|dan duoc|ammunition/i.test(
-    productType,
-  );
+  return /đạn|dan duoc|ammunition/i.test(productType);
 }
 
 function isSameProductType(
-  candidate: { name?: string | null; category?: { name?: string | null } | null },
+  candidate: {
+    name?: string | null;
+    category?: { name?: string | null } | null;
+  },
   reference: ProductVariant,
 ) {
   return (
@@ -290,9 +304,7 @@ function getVariantLevelSummary(variant: ProductVariant) {
   const details = Array.isArray(variant.details) ? variant.details : [];
   const levelCounts = [1, 2, 3, 4, 5].map(
     (level) =>
-      details.filter(
-        (detail) => getLevelNumber(detail.level) === level,
-      ).length,
+      details.filter((detail) => getLevelNumber(detail.level) === level).length,
   );
   const detailCount = levelCounts.reduce((total, count) => total + count, 0);
   const totalQuantity =
@@ -307,6 +319,13 @@ function getVariantLevelSummary(variant: ProductVariant) {
   }
 
   return { levelCounts, totalQuantity };
+}
+
+function getVariantRowKey(variant: ProductVariant) {
+  const origin = variant.origin?.trim().toLocaleLowerCase("vi") || "";
+  const note = variant.note?.trim().toLocaleLowerCase("vi") || "";
+  const weaponType = variant.weaponType?.trim().toLocaleLowerCase("vi") || "";
+  return JSON.stringify([origin, note, weaponType]);
 }
 
 function mergeAccountUsernames(
@@ -360,11 +379,15 @@ export default function ProductDetail() {
     )?.product;
     return routedProduct?.id === Number(id) ? routedProduct : undefined;
   });
-  const [childAccountDetails, setChildAccountDetails] = useState<StockDetail[]>([]);
+  const [childAccountDetails, setChildAccountDetails] = useState<StockDetail[]>(
+    [],
+  );
   const [childUnits, setChildUnits] = useState<ChildUnit[]>([]);
   const [childProducts, setChildProducts] = useState<ProductVariant[]>([]);
   const [childAmmunition, setChildAmmunition] = useState<AmmunitionStock[]>([]);
-  const [currentAmmunition, setCurrentAmmunition] = useState<AmmunitionStock[]>([]);
+  const [currentAmmunition, setCurrentAmmunition] = useState<AmmunitionStock[]>(
+    [],
+  );
   const [accountBreakdown, setAccountBreakdown] = useState<{
     productName: string;
     origin: string;
@@ -377,19 +400,14 @@ export default function ProductDetail() {
     setChildProducts([]);
     setChildAmmunition([]);
     setCurrentAmmunition([]);
-    const routeState = location.state as
-      | {
-        product?: ProductVariant & {
-          id?: number;
-          variants?: ProductVariant[];
-        };
-          readOnly?: boolean;
-        }
-      | null;
-    if (
-      routeState?.readOnly &&
-      routeState.product?.id === Number(id)
-    ) {
+    const routeState = location.state as {
+      product?: ProductVariant & {
+        id?: number;
+        variants?: ProductVariant[];
+      };
+      readOnly?: boolean;
+    } | null;
+    if (routeState?.readOnly && routeState.product?.id === Number(id)) {
       const variants =
         Array.isArray(routeState.product.variants) &&
         routeState.product.variants.length > 0
@@ -444,7 +462,10 @@ export default function ProductDetail() {
       const response = await api.get<AmmunitionStock[]>("/ammunition");
       setCurrentAmmunition(
         response.data
-          .filter((item) => item.product && isSameProductType(item.product, referenceProduct))
+          .filter(
+            (item) =>
+              item.product && isSameProductType(item.product, referenceProduct),
+          )
           .map((item) => ({
             ...item,
             unitName: "Đơn vị hiện tại",
@@ -487,9 +508,8 @@ export default function ProductDetail() {
 
       const matchingChildProducts = visibleChildren.flatMap((child) => {
         const accountUsernames =
-          child.accounts
-            ?.map((account) => account.username)
-            .filter(Boolean) || [];
+          child.accounts?.map((account) => account.username).filter(Boolean) ||
+          [];
         return child.products
           .filter(
             (childProduct) =>
@@ -518,17 +538,15 @@ export default function ProductDetail() {
                 categoryName,
           )
           .flatMap((childProduct) =>
-            (childProduct.details || [])
-              .map((detail) => ({
-                ...detail,
-                unitName:
-                  child.tenantName || `Đơn vị ${child.tenantId}`,
-                accountUsername:
-                  child.accounts
-                    ?.map((account) => account.username)
-                    .filter(Boolean)
-                    .join(", ") || "—",
-              })),
+            (childProduct.details || []).map((detail) => ({
+              ...detail,
+              unitName: child.tenantName || `Đơn vị ${child.tenantId}`,
+              accountUsername:
+                child.accounts
+                  ?.map((account) => account.username)
+                  .filter(Boolean)
+                  .join(", ") || "—",
+            })),
           ),
       );
       setChildAccountDetails(details);
@@ -536,7 +554,9 @@ export default function ProductDetail() {
         visibleChildren.flatMap((child) =>
           (child.ammunition || [])
             .filter(
-              (item) => item.product && isSameProductType(item.product, referenceProduct),
+              (item) =>
+                item.product &&
+                isSameProductType(item.product, referenceProduct),
             )
             .map((item) => ({
               ...item,
@@ -646,14 +666,14 @@ export default function ProductDetail() {
       : [...ownSummaryVariants, ...childProducts];
 
   for (const variant of summaryVariants) {
-    const origin = variant.origin?.trim() || "";
-    const key = origin.toLocaleLowerCase("vi");
+    const key = getVariantRowKey(variant);
     const row = rowsByOrigin.get(key);
     if (isAmmunition) {
       if (!row) {
         rowsByOrigin.set(key, {
-          key: `origin-${key || "unspecified"}`,
+          key: `variant-${key}`,
           variant,
+          variants: [variant],
           levelCounts: [0, 0, 0, 0, 0],
           totalQuantity: 0,
           accountUsernames: [],
@@ -662,10 +682,15 @@ export default function ProductDetail() {
       }
       const ammunitionRow = rowsByOrigin.get(key);
       if (ammunitionRow) {
-        mergeAccountUsernames(
-          ammunitionRow,
-          variant.accountUsernames,
-        );
+        if (
+          variant.id !== undefined &&
+          !ammunitionRow.variants.some(
+            (item) => item.id === variant.id,
+          )
+        ) {
+          ammunitionRow.variants.push(variant);
+        }
+        mergeAccountUsernames(ammunitionRow, variant.accountUsernames);
       }
       continue;
     }
@@ -683,6 +708,12 @@ export default function ProductDetail() {
         row.levelCounts[index] += count;
       });
       row.totalQuantity += summary.totalQuantity;
+      if (
+        variant.id !== undefined &&
+        !row.variants.some((item) => item.id === variant.id)
+      ) {
+        row.variants.push(variant);
+      }
       mergeAccountUsernames(row, variant.accountUsernames);
       addAccountQuantity(
         row,
@@ -693,8 +724,9 @@ export default function ProductDetail() {
       );
     } else {
       rowsByOrigin.set(key, {
-        key: `origin-${key || "unspecified"}`,
+        key: `variant-${key}`,
         variant,
+        variants: [variant],
         ...summary,
         accountUsernames: [],
         accountQuantities: [],
@@ -715,13 +747,13 @@ export default function ProductDetail() {
   if (isAmmunition) {
     for (const item of ammunitionStockRows) {
       const variant = item.product || product;
-      const origin = variant.origin?.trim() || "";
-      const key = origin.toLocaleLowerCase("vi");
+      const key = getVariantRowKey(variant);
       let row = rowsByOrigin.get(key);
       if (!row) {
         row = {
-          key: `origin-${key || "unspecified"}`,
+          key: `variant-${key}`,
           variant,
+          variants: [variant],
           levelCounts: [0, 0, 0, 0, 0],
           totalQuantity: 0,
           accountUsernames: [],
@@ -730,6 +762,12 @@ export default function ProductDetail() {
         rowsByOrigin.set(key, row);
       }
 
+      if (
+        variant.id !== undefined &&
+        !row.variants.some((item) => item.id === variant.id)
+      ) {
+        row.variants.push(variant);
+      }
       mergeAccountUsernames(
         row,
         item.accountUsername ? [item.accountUsername] : [],
@@ -749,10 +787,7 @@ export default function ProductDetail() {
   }
   const variantRows = [...rowsByOrigin.values()];
   const verticalTotals = [0, 1, 2, 3, 4].map((levelIndex) =>
-    variantRows.reduce(
-      (total, row) => total + row.levelCounts[levelIndex],
-      0,
-    ),
+    variantRows.reduce((total, row) => total + row.levelCounts[levelIndex], 0),
   );
   const overallTotal = variantRows.reduce(
     (total, row) => total + row.totalQuantity,
@@ -768,19 +803,16 @@ export default function ProductDetail() {
         }));
   const inStockDetails = [
     ...currentAccountDetails.filter(
-      (detail) =>
-        detail.status === "IN_STOCK" || detail.status === "AVAILABLE",
+      (detail) => detail.status === "IN_STOCK" || detail.status === "AVAILABLE",
     ),
     ...childAccountDetails.filter(
-      (detail) =>
-        detail.status === "IN_STOCK" || detail.status === "AVAILABLE",
+      (detail) => detail.status === "IN_STOCK" || detail.status === "AVAILABLE",
     ),
   ];
   const issuedDetails = [
     ...currentAccountDetails.filter((detail) => detail.owner),
     ...childAccountDetails.filter((detail) => detail.owner),
   ];
-
   return (
     <div className="max-w-7xl mx-auto space-y-6 pt-5">
       {/* HEADER */}
@@ -992,7 +1024,10 @@ export default function ProductDetail() {
                       </td>
                       <td className="border border-slate-200 px-3 py-2 text-right">
                         {accountBreakdown.accounts
-                          .reduce((total, account) => total + account.quantity, 0)
+                          .reduce(
+                            (total, account) => total + account.quantity,
+                            0,
+                          )
                           .toLocaleString("vi-VN")}
                       </td>
                     </tr>
@@ -1072,24 +1107,40 @@ export default function ProductDetail() {
                     <th
                       rowSpan={2}
                       className="border border-slate-300 px-2 py-2 text-left"
-                      style={{ width: "24%" }}
+                      style={{ width: "20%" }}
                     >
                       Tên
                     </th>
+                      <th
+                      rowSpan={2}
+                      className="border border-slate-300 px-2 py-2 text-center"
+                      style={{ width: "10%" }}
+                    >
+                      Loại <br/>(mã, ký hiệu)
+                    </th>
+                    {/* <th
+                      rowSpan={2}
+                      className="border border-slate-300 px-2 py-2 text-left"
+                      style={{ width: "10%" }}
+                    >
+                      Phụ ghi
+                    </th> */}
+                    <th
+                      rowSpan={2}
+                      className="border border-slate-300 px-2 py-2 text-left"
+                      style={{ width: "10%" }}
+                    >
+                      Đơn vị tính
+                    </th>
+
                     <th
                       rowSpan={2}
                       className="border border-slate-300 px-2 py-2 text-left"
                       style={{ width: "12%" }}
                     >
-                      Đơn vị tính
-                    </th>
-                    <th
-                      rowSpan={2}
-                      className="border border-slate-300 px-2 py-2 text-left"
-                      style={{ width: "14%" }}
-                    >
                       Xuất xứ
                     </th>
+
                     <th
                       colSpan={5}
                       className="border border-slate-300 px-1 py-2 text-center"
@@ -1100,16 +1151,16 @@ export default function ProductDetail() {
                     <th
                       rowSpan={2}
                       className="border border-slate-300 px-2 py-2 text-right"
-                      style={{ width: "12%" }}
+                      style={{ width: "11%" }}
                     >
                       Số lượng tổng
                     </th>
                     <th
                       rowSpan={2}
                       className="border border-slate-300 px-1 py-2 text-center"
-                      style={{ width: "13%" }}
+                      style={{ width: "22%" }}
                     >
-                      Chi tiết
+                      Thao tác
                     </th>
                   </tr>
                   <tr>
@@ -1129,6 +1180,7 @@ export default function ProductDetail() {
                     ({
                       key,
                       variant,
+                      variants,
                       levelCounts,
                       totalQuantity,
                       accountQuantities,
@@ -1138,11 +1190,18 @@ export default function ProductDetail() {
                           {variant.name || product.name || "—"}
                         </td>
                         <td className="break-words border border-slate-300 px-2 py-2">
+                          {variant.weaponType || "—"}
+                        </td>
+                        {/* <td className="break-words border border-slate-300 px-2 py-2">
+                          {variant.note || "—"}
+                        </td> */}
+                        <td className="break-words border border-slate-300 px-2 py-2">
                           {variant.unit || product.unit || "—"}
                         </td>
                         <td className="break-words border border-slate-300 px-2 py-2">
                           {variant.origin || "—"}
                         </td>
+
                         {levelCounts.map((count, levelIndex) => (
                           <td
                             key={levelIndex + 1}
@@ -1155,20 +1214,71 @@ export default function ProductDetail() {
                           {totalQuantity.toLocaleString("vi-VN")}
                         </td>
                         <td className="border border-slate-300 px-1 py-2 text-center">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setAccountBreakdown({
-                                productName:
-                                  variant.name || product.name || "Khí tài",
-                                origin: variant.origin || "—",
-                                accounts: accountQuantities,
-                              })
-                            }
-                            className="whitespace-nowrap rounded-md border border-blue-200 px-2 py-1 text-sm font-semibold text-blue-700 hover:bg-blue-50"
-                          >
-                            Chi tiết
-                          </button>
+                          <div className="flex flex-nowrap items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAccountBreakdown({
+                                  productName:
+                                    variant.name || product.name || "Khí tài",
+                                  origin: variant.origin || "—",
+                                  accounts: accountQuantities,
+                                })
+                              }
+                              className="whitespace-nowrap rounded-md border border-blue-200 px-1.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                            >
+                              Chi tiết
+                            </button>
+                            {product.isChildAccount !== true &&
+                              (() => {
+                                const localVariants = variants.filter(
+                                  (item) => item.isChildAccount !== true,
+                                );
+                                const variantToAct = localVariants[0];
+                                return localVariants.length > 0 ? (
+                                  <div className="flex flex-nowrap items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        navigate(
+                                          isAmmunition
+                                            ? "/inventory/ammunition"
+                                            : "/inventory",
+                                          {
+                                            state: {
+                                              openImportForProductId:
+                                                variantToAct.id,
+                                            },
+                                          },
+                                        )
+                                      }
+                                      className="whitespace-nowrap rounded-md border border-emerald-200 px-1.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+                                    >
+                                      Nhập kho
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        navigate(
+                                          isAmmunition
+                                            ? "/exports/ammunition"
+                                            : "/exports",
+                                          {
+                                            state: {
+                                              openExportForProductId:
+                                                variantToAct.id,
+                                            },
+                                          },
+                                        )
+                                      }
+                                      className="whitespace-nowrap rounded-md border border-amber-200 px-1.5 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50"
+                                    >
+                                      Xuất kho
+                                    </button>
+                                  </div>
+                                ) : null;
+                              })()}
+                          </div>
                         </td>
                       </tr>
                     ),
@@ -1177,7 +1287,7 @@ export default function ProductDetail() {
                 <tfoot className="bg-slate-100 font-bold text-slate-800">
                   <tr>
                     <td
-                      colSpan={3}
+                      colSpan={4}
                       className="border border-slate-300 px-2 py-2"
                     >
                       Tổng cộng
@@ -1209,49 +1319,50 @@ export default function ProductDetail() {
 
             {isAmmunition ? (
               <p className="rounded-lg border border-blue-100 bg-blue-50 p-4 text-sm text-blue-800">
-                Đạn dược được quản lý theo lô và số lượng, chưa có dữ liệu biên chế theo cá nhân.
+                Đạn dược được quản lý theo lô và số lượng, chưa có dữ liệu biên
+                chế theo cá nhân.
               </p>
             ) : (
-            <div
-              className="
+              <div
+                className="
       overflow-x-auto
       border
       rounded-xl
       "
-            >
-              <table
-                className="
+              >
+                <table
+                  className="
         w-full
         text-sm
         "
-              >
-                <thead
-                  className="
+                >
+                  <thead
+                    className="
           bg-slate-100
           "
-                >
-                  <tr>
-                    <th className="p-3 text-left">STT</th>
+                  >
+                    <tr>
+                      <th className="p-3 text-left">STT</th>
 
-                    <th className="p-3 text-left">Số hiệu</th>
+                      <th className="p-3 text-left">Số hiệu</th>
 
-                    <th className="p-3 text-left">Biên chế</th>
+                      <th className="p-3 text-left">Biên chế</th>
 
-                    <th className="p-3 text-left">Chức vụ</th>
-                    <th className="p-3 text-left">Phòng ban</th>
+                      <th className="p-3 text-left">Chức vụ</th>
+                      <th className="p-3 text-left">Phòng ban</th>
 
-                    <th className="p-3 text-left">Đơn vị</th>
+                      <th className="p-3 text-left">Đơn vị</th>
 
-                    <th className="p-3 text-left">Tài khoản</th>
+                      <th className="p-3 text-left">Tài khoản</th>
 
-                    <th className="p-3 text-left">Trạng thái</th>
+                      <th className="p-3 text-left">Trạng thái</th>
 
-                    <th className="p-3 text-left">Ngày cấp</th>
-                  </tr>
-                </thead>
+                      <th className="p-3 text-left">Ngày cấp</th>
+                    </tr>
+                  </thead>
 
-                <tbody>
-                  {issuedDetails.map((d: StockDetail, index: number) => (
+                  <tbody>
+                    {issuedDetails.map((d: StockDetail, index: number) => (
                       <tr
                         key={d.id}
                         className="
@@ -1267,7 +1378,9 @@ export default function ProductDetail() {
                         </td>
                         <td className="p-3">{d.owner?.position || "-"}</td>
                         <td className="p-3">{d.owner?.department || "-"}</td>
-                        <td className="p-3">{d.unitName || "Đơn vị hiện tại"}</td>
+                        <td className="p-3">
+                          {d.unitName || "Đơn vị hiện tại"}
+                        </td>
                         <td className="p-3">{d.accountUsername || "—"}</td>
 
                         <td className="p-3">
@@ -1299,9 +1412,9 @@ export default function ProductDetail() {
                         </td>
                       </tr>
                     ))}
-                </tbody>
-              </table>
-            </div>
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         )}

@@ -66,6 +66,8 @@ model Product {
   name            String
   /// Đơn vị tính
   unit            String
+  /// Loại vũ khí
+  weaponType      String?
   /// Phân cấp
   classification  String?
   /// Tổng số lượng

@@ -21,6 +21,7 @@ import {
 } from "@mui/material";
 import { Add, Delete, Edit, SwapHoriz } from "@mui/icons-material";
 import * as XLSX from "xlsx";
+import { useLocation, useNavigate } from "react-router-dom";
 import { downloadInventoryTemplate } from "../utils/excelTemplates";
 import {
   productOriginKey,
@@ -88,6 +89,9 @@ function variantOptionLabel(
 }
 
 export default function Inventory() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const prefilledImportHandled = useRef(false);
   const [products, setProducts] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
@@ -316,6 +320,48 @@ export default function Inventory() {
       })
       .catch(() => toast.error("Không tải được tùy chọn kho"));
   }, [optionsVersion]);
+
+  useEffect(() => {
+    const state = location.state as
+      | { openImportForProductId?: number }
+      | null;
+    const targetProductId = Number(state?.openImportForProductId);
+    if (
+      prefilledImportHandled.current ||
+      !Number.isInteger(targetProductId) ||
+      targetProductId <= 0 ||
+      products.length === 0
+    ) {
+      return;
+    }
+
+    const targetProduct = products.find(
+      (item) => item.id === targetProductId,
+    );
+    if (!targetProduct) {
+      prefilledImportHandled.current = true;
+      toast.error("Không tìm thấy biến thể để nhập kho");
+      navigate(location.pathname, { replace: true, state: null });
+      return;
+    }
+
+    prefilledImportHandled.current = true;
+    queueMicrotask(() => {
+      setProductId(String(targetProduct.id));
+      setProductTypeSelection(productTypeKey(targetProduct));
+      setProductOriginSelection(productOriginKey(targetProduct.origin));
+      setSelectedCategory(targetProduct.categoryId ?? "all");
+      setWarehouseId("");
+      setQuantity("1");
+      setSerialInput("");
+      setSerialNumbers([]);
+      setImportOrder("");
+      setImportOrderSignedDate("");
+      setEditId(null);
+      setOpen(true);
+      navigate(location.pathname, { replace: true, state: null });
+    });
+  }, [location.pathname, location.state, navigate, products]);
 
   useEffect(() => {
     let active = true;
@@ -1216,7 +1262,7 @@ export default function Inventory() {
               </div>
               <div>
                 <label htmlFor="intake-product-variant">
-                  Biến thể / phân cấp
+                  Phân cấp
                 </label>
                 <select
                   id="intake-product-variant"
@@ -1225,7 +1271,7 @@ export default function Inventory() {
                   disabled={!productOriginSelection}
                   onChange={(event) => setProductId(event.target.value)}
                 >
-                  <option value="">Chọn biến thể</option>
+                  <option value="">Chọn phân cấp</option>
                   {intakeVariants.map((product) => (
                     <option key={product.id} value={product.id}>
                       {variantOptionLabel(product, intakeVariantClassCounts)}

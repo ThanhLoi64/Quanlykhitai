@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Trash2,
   UnlockKeyhole,
+  UserMinus,
   Users,
 } from "lucide-react";
 import { Dialog, DialogActions, DialogContent, DialogTitle } from "@mui/material";
@@ -150,6 +151,10 @@ export default function AdminAccounts() {
   const [clearConfirmation, setClearConfirmation] = useState("");
   const [clearPassword, setClearPassword] = useState("");
   const [clearingData, setClearingData] = useState(false);
+  const [deleteAccountTarget, setDeleteAccountTarget] = useState<ManagedAccount | null>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const loadData = useCallback(async (showLoading = true) => {
     if (showLoading) setLoading(true);
@@ -355,6 +360,28 @@ export default function AdminAccounts() {
     }
   };
 
+  const deleteAccount = async () => {
+    if (!deleteAccountTarget) return;
+    setDeletingAccount(true);
+    try {
+      await api.delete(`/admin/accounts/${deleteAccountTarget.id}`, {
+        data: {
+          confirmationText: deleteConfirmation,
+          password: deletePassword,
+        },
+      });
+      toast.success(`Đã xóa tài khoản ${deleteAccountTarget.username}`);
+      setDeleteAccountTarget(null);
+      setDeleteConfirmation("");
+      setDeletePassword("");
+      await loadData();
+    } catch (error) {
+      toast.error(errorMessage(error, "Không thể xóa tài khoản"));
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
   if (currentUser?.role !== "SYSADMIN") return <Navigate to="/dashboard" replace />;
 
   const totalPages = Math.max(1, Math.ceil(totalAccounts / 10));
@@ -472,6 +499,20 @@ export default function AdminAccounts() {
                       <button type="button" onClick={() => void toggleActive(account)} title={account.isActive ? "Khóa tài khoản" : "Mở khóa tài khoản"} aria-label={`${account.isActive ? "Khóa" : "Mở khóa"} ${account.username}`} className={`rounded-md p-2 ${account.isActive ? "text-slate-600 hover:bg-slate-100 hover:text-amber-700" : "text-rose-700 hover:bg-rose-50"}`}>{account.isActive ? <UnlockKeyhole size={17} /> : <LockKeyhole size={17} />}</button>
                       <button type="button" onClick={() => { setPasswordTarget(account); setNewPassword(""); }} title="Đặt lại mật khẩu" aria-label={`Đặt lại mật khẩu ${account.username}`} className="rounded-md p-2 text-slate-600 hover:bg-slate-100 hover:text-blue-700"><KeyRound size={17} /></button>
                       <button type="button" onClick={() => void showHistory(account)} title="Lịch sử đăng nhập" aria-label={`Lịch sử đăng nhập ${account.username}`} className="rounded-md p-2 text-slate-600 hover:bg-slate-100 hover:text-blue-700"><Clock3 size={17} /></button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteAccountTarget(account);
+                          setDeleteConfirmation("");
+                          setDeletePassword("");
+                        }}
+                        disabled={account.id === currentUser?.id}
+                        title={account.id === currentUser?.id ? "Không thể xóa tài khoản đang đăng nhập" : `Xóa tài khoản ${account.username}`}
+                        aria-label={`Xóa tài khoản ${account.username}`}
+                        className="rounded-md p-2 text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <UserMinus size={17} />
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -596,6 +637,65 @@ export default function AdminAccounts() {
           )}
         </DialogContent>
         <DialogActions className="p-4"><button type="button" onClick={() => setHistoryTarget(null)} className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100">Đóng</button></DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(deleteAccountTarget)}
+        onClose={() => !deletingAccount && setDeleteAccountTarget(null)}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle className="flex items-center gap-2 text-rose-800">
+          <UserMinus size={18} /> Xóa tài khoản
+        </DialogTitle>
+        <DialogContent dividers>
+          <div className="space-y-4">
+            <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+              Tài khoản <strong>{deleteAccountTarget?.username}</strong> sẽ bị xóa khỏi hệ thống.
+              Dữ liệu và đơn vị của tài khoản này vẫn được giữ lại.
+            </div>
+            <label className="block text-sm font-medium text-slate-700">
+              Nhập chính xác <strong className="text-rose-700">xóa tài khoản {deleteAccountTarget?.username}</strong>
+              <input
+                autoComplete="off"
+                value={deleteConfirmation}
+                onChange={(event) => setDeleteConfirmation(event.target.value)}
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-rose-600"
+              />
+            </label>
+            <label className="block text-sm font-medium text-slate-700">
+              Mật khẩu SYSADMIN đang đăng nhập
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={deletePassword}
+                onChange={(event) => setDeletePassword(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void deleteAccount();
+                }}
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-rose-600"
+              />
+            </label>
+          </div>
+        </DialogContent>
+        <DialogActions className="p-4">
+          <button
+            type="button"
+            onClick={() => setDeleteAccountTarget(null)}
+            disabled={deletingAccount}
+            className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+          >
+            Hủy
+          </button>
+          <button
+            type="button"
+            onClick={() => void deleteAccount()}
+            disabled={deletingAccount || !deleteConfirmation.trim() || !deletePassword}
+            className="rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+          >
+            {deletingAccount ? "Đang xóa..." : "Xóa tài khoản"}
+          </button>
+        </DialogActions>
       </Dialog>
 
       <Dialog

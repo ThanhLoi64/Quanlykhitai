@@ -95,6 +95,20 @@ export class AdminController {
     return this.accounts.revokeSessions(request.user, this.parseId(id));
   }
 
+  @Delete('accounts/:id')
+  deleteAccount(
+    @Req() request: any,
+    @Param('id') id: string,
+    @Body() body: { confirmationText?: unknown; password?: unknown },
+  ) {
+    return this.accounts.deleteAccount(
+      request.user,
+      this.parseId(id),
+      body?.confirmationText,
+      body?.password,
+    );
+  }
+
   @Delete('accounts/:id/data')
   clearTenantData(
     @Req() request: any,

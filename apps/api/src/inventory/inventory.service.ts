@@ -279,6 +279,58 @@ export class InventoryService {
     });
   }
 
+  private async getOrCreateTransferProduct(
+    tx: any,
+    sourceProduct: any,
+    destinationTenantId: number,
+  ) {
+    let targetCategory = await tx.category.findFirst({
+      where: {
+        tenantId: destinationTenantId,
+        name: { equals: sourceProduct.category.name, mode: 'insensitive' },
+      },
+    });
+    if (!targetCategory) {
+      targetCategory = await tx.category.create({
+        data: {
+          name: sourceProduct.category.name,
+          description: sourceProduct.category.description,
+          tenantId: destinationTenantId,
+        },
+      });
+    }
+
+    let targetProduct = await tx.product.findFirst({
+      where: {
+        tenantId: destinationTenantId,
+        name: sourceProduct.name,
+        categoryId: targetCategory.id,
+        classification: sourceProduct.classification,
+        weaponType: sourceProduct.weaponType,
+        origin: sourceProduct.origin,
+        note: sourceProduct.note,
+      },
+    });
+    if (!targetProduct) {
+      targetProduct = await tx.product.create({
+        data: {
+          name: sourceProduct.name,
+          unit: sourceProduct.unit,
+          weaponType: sourceProduct.weaponType,
+          classification: sourceProduct.classification,
+          origin: sourceProduct.origin,
+          note: sourceProduct.note,
+          quantity: 0,
+          storageLocation: sourceProduct.storageLocation,
+          categoryId: targetCategory.id,
+          tenantId: destinationTenantId,
+        },
+      });
+    }
+
+    return targetProduct;
+  }
+
   async respondToTransfer(
     user: { id: number; tenantId: number },
     id: number,
@@ -324,32 +376,11 @@ export class InventoryService {
             throw new BadRequestException('Số lượng đạn trong kho không đủ để phê duyệt');
           }
 
-          let targetCategory = await tx.category.findFirst({
-            where: { tenantId: destinationTenantId, name: { equals: sourceProduct.category.name, mode: 'insensitive' } },
-          });
-          if (!targetCategory) {
-            targetCategory = await tx.category.create({
-              data: { name: sourceProduct.category.name, description: sourceProduct.category.description, tenantId: destinationTenantId },
-            });
-          }
-
-          let targetProduct = await tx.product.findFirst({
-            where: { tenantId: destinationTenantId, name: sourceProduct.name, categoryId: targetCategory.id },
-          });
-          if (!targetProduct) {
-            targetProduct = await tx.product.create({
-              data: {
-                name: sourceProduct.name,
-                unit: sourceProduct.unit,
-                classification: sourceProduct.classification,
-                quantity: 0,
-                storageLocation: sourceProduct.storageLocation,
-                note: sourceProduct.note,
-                categoryId: targetCategory.id,
-                tenantId: destinationTenantId,
-              },
-            });
-          }
+          const targetProduct = await this.getOrCreateTransferProduct(
+            tx,
+            sourceProduct,
+            destinationTenantId,
+          );
 
           const targetAmmunition = await tx.ammunition.findFirst({
             where: { tenantId: destinationTenantId, productId: targetProduct.id, batch: sourceAmmunition.batch },
@@ -379,39 +410,11 @@ export class InventoryService {
           return tx.transfer.update({ where: { id }, data: { status: 'ACCEPTED' } });
         }
 
-        let targetCategory = await tx.category.findFirst({
-          where: {
-            tenantId: destinationTenantId,
-            name: { equals: sourceProduct.category.name, mode: 'insensitive' },
-          },
-        });
-        if (!targetCategory) {
-          targetCategory = await tx.category.create({
-            data: {
-              name: sourceProduct.category.name,
-              description: sourceProduct.category.description,
-              tenantId: destinationTenantId,
-            },
-          });
-        }
-
-        let targetProduct = await tx.product.findFirst({
-          where: { tenantId: destinationTenantId, name: sourceProduct.name, categoryId: targetCategory.id },
-        });
-        if (!targetProduct) {
-          targetProduct = await tx.product.create({
-            data: {
-              name: sourceProduct.name,
-              unit: sourceProduct.unit,
-              classification: sourceProduct.classification,
-              quantity: 0,
-              storageLocation: sourceProduct.storageLocation,
-              note: sourceProduct.note,
-              categoryId: targetCategory.id,
-              tenantId: destinationTenantId,
-            },
-          });
-        }
+        const targetProduct = await this.getOrCreateTransferProduct(
+          tx,
+          sourceProduct,
+          destinationTenantId,
+        );
 
         await tx.productDetail.update({
           where: { id: transfer.productDetailId },

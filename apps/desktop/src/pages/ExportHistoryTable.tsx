@@ -128,7 +128,7 @@ export default function ExportHistoryTable({
   return (
     <>
       <div className="overflow-hidden rounded-xl bg-white shadow">
-        <Box sx={{ height: 450, bgcolor: "background.paper" }}>
+        <Box sx={{ height: 490, bgcolor: "background.paper" }}>
           <DataGrid
             rows={rows}
             columns={columns}

@@ -14,6 +14,7 @@ type SearchFilters = {
   serialNumber: string;
   batch: string;
   productionYear: string;
+  manufacturer: string;
   warehouseId: string;
   status: string;
   owner: string;
@@ -34,6 +35,7 @@ const initialFilters: SearchFilters = {
   serialNumber: "",
   batch: "",
   productionYear: "",
+  manufacturer: "",
   warehouseId: "",
   status: "",
   owner: "",
@@ -108,6 +110,8 @@ export default function AdvancedWeaponSearch() {
     id: `${item.recordType}-${item.id}`,
     recordType: item.recordType === "ammunition" ? "Đạn dược" : "Vũ khí - khí tài",
     productName: item.product?.name || "-",
+    manufacturer:
+      item.recordType === "ammunition" ? item.manufacturer || "-" : "-",
     serialNumber: item.serialNumber || item.batch || "-",
     warehouseName: item.warehouse?.name || "-",
     quantity: item.quantity === undefined ? "-" : `${item.quantity} ${item.unit || ""}`.trim(),
@@ -128,6 +132,7 @@ export default function AdvancedWeaponSearch() {
   const columns: GridColDef[] = [
     { field: "recordType", headerName: "Loại", width: 150 },
     { field: "productName", headerName: "Tên vũ khí / đạn", flex: 1.2, minWidth: 180 },
+    { field: "manufacturer", headerName: "Xưởng sản xuất", flex: 1, minWidth: 150 },
     { field: "serialNumber", headerName: "Số hiệu / lô", flex: 1, minWidth: 130 },
     { field: "warehouseName", headerName: "Đầu mối", flex: 1, minWidth: 130 },
     { field: "quantity", headerName: "Số lượng", width: 120 },
@@ -202,6 +207,10 @@ export default function AdvancedWeaponSearch() {
           <label>
             <span className={labelClassName}>Năm sản xuất đạn</span>
             <input type="number" min="1900" className={inputClassName} value={filters.productionYear} onChange={(event) => updateFilter("productionYear", event.target.value)} placeholder="Nhập năm sản xuất" />
+          </label>
+          <label>
+            <span className={labelClassName}>Xưởng sản xuất đạn</span>
+            <input className={inputClassName} value={filters.manufacturer} onChange={(event) => updateFilter("manufacturer", event.target.value)} placeholder="Nhập tên xưởng sản xuất" />
           </label>
           <label>
             <span className={labelClassName}>Đầu mối</span>

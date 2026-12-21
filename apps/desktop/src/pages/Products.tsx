@@ -23,7 +23,7 @@ import { Add, Edit, Delete, SwapHoriz } from "@mui/icons-material";
 import { DataGrid } from "@mui/x-data-grid";
 import type { GridColDef, GridRowSelectionModel } from "@mui/x-data-grid";
 
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 
 function isAmmunition(product: any) {
   const text =
@@ -33,13 +33,7 @@ function isAmmunition(product: any) {
 
 const categoryOrder = ["vũ khí", "trang bị", "khí tài", "đạn dược", "quân cụ"];
 const CURRENT_ACCOUNT_VALUE = "current";
-const productOrigins = [
-  "Việt Nam",
-  "Liên Xô",
-  "Nga",
-  "Trung Quốc",
-  "Việt Nam SC",
-];
+const productOrigins = ["Việt Nam", "Liên Xô", "Nga", "Trung Quốc", "VNSC"];
 const CUSTOM_ORIGIN = "__custom_origin__";
 
 function isKnownOrigin(origin: string) {
@@ -51,6 +45,13 @@ function isKnownOrigin(origin: string) {
 
 function categoryKey(name?: string | null) {
   return name?.trim().toLocaleLowerCase("vi") || "";
+}
+
+function productTotalKey(product: ProductRecord) {
+  return JSON.stringify([
+    categoryKey(product.category?.name),
+    product.name.trim().toLocaleLowerCase("vi"),
+  ]);
 }
 
 function getCurrentUsername() {
@@ -81,6 +82,7 @@ function sortCategories(items: any[]) {
 
 type ProductVariantForm = {
   id?: number;
+  weaponType: string;
   classification: string;
   origin: string;
   originMode: "preset" | "custom";
@@ -91,6 +93,7 @@ type ProductRecord = {
   id: number;
   name: string;
   unit: string;
+  weaponType?: string | null;
   categoryId: number;
   tenantId?: number;
   category?: { id?: number; name?: string | null } | null;
@@ -105,14 +108,17 @@ type ProductRecord = {
   documents?: string | null;
   image?: string | null;
   imageFileId?: string | null;
+  details?: { id: number }[];
 };
 
 type ProductGroup = ProductRecord & {
   variants: ProductRecord[];
+  totalQuantity: number;
 };
 
 function createEmptyVariant(): ProductVariantForm {
   return {
+    weaponType: "",
     classification: "",
     origin: "",
     originMode: "preset",
@@ -126,13 +132,13 @@ export default function Products() {
   const [childAccounts, setChildAccounts] = useState<
     { tenantId: number; tenantName?: string; usernames: string[] }[]
   >([]);
-  const [selectedAccount, setSelectedAccount] = useState(
-    CURRENT_ACCOUNT_VALUE,
-  );
+  const [selectedAccount, setSelectedAccount] = useState(CURRENT_ACCOUNT_VALUE);
 
   const [deleteIds, setDeleteIds] = useState<number[]>([]);
   const [deletedVariantIds, setDeletedVariantIds] = useState<number[]>([]);
-  const [variantToRemoveIndex, setVariantToRemoveIndex] = useState<number | null>(null);
+  const [variantToRemoveIndex, setVariantToRemoveIndex] = useState<
+    number | null
+  >(null);
   const [editId, setEditId] = useState<number | null>(null);
 
   const [openModal, setOpenModal] = useState(false);
@@ -149,12 +155,17 @@ export default function Products() {
 
   // Tab đang được chọn
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [selectedProducts, setSelectedProducts] = useState<GridRowSelectionModel>({
-    type: "include",
-    ids: new Set(),
-  });
+  const [selectedProducts, setSelectedProducts] =
+    useState<GridRowSelectionModel>({
+      type: "include",
+      ids: new Set(),
+    });
 
   const navigate = useNavigate();
+  const location = useLocation();
+  const requestedCategory = categoryKey(
+    (location.state as { category?: string } | null)?.category,
+  );
 
   const [form, setForm] = useState({
     name: "",
@@ -172,20 +183,21 @@ export default function Products() {
 
   async function load() {
     try {
-      const [productRes, categoryRes, ammunitionRes, childSummaryRes] = await Promise.all([
-        api.get<ProductRecord[]>("/products"),
-        api.get("/categories"),
-        api.get("/ammunition"),
-        api.get<
-          Array<{
-            tenantId: number;
-            tenantName?: string;
-            accounts?: { username: string }[];
-            products: ProductRecord[];
-            ammunition?: Array<{ productId: number; quantity: number }>;
-          }>
-        >("/auth/child-weapon-summary"),
-      ]);
+      const [productRes, categoryRes, ammunitionRes, childSummaryRes] =
+        await Promise.all([
+          api.get<ProductRecord[]>("/products"),
+          api.get("/categories"),
+          api.get("/ammunition"),
+          api.get<
+            Array<{
+              tenantId: number;
+              tenantName?: string;
+              accounts?: { username: string }[];
+              products: ProductRecord[];
+              ammunition?: Array<{ productId: number; quantity: number }>;
+            }>
+          >("/auth/child-weapon-summary"),
+        ]);
 
       const ammunitionTotals = ammunitionRes.data.reduce(
         (totals: Record<number, number>, item: any) => {
@@ -200,9 +212,9 @@ export default function Products() {
         ...product,
         tenantName: "Đơn vị hiện tại",
         isChildAccount: false,
-        ...(isAmmunition(product)
-          ? { quantity: ammunitionTotals[product.id] || 0 }
-          : {}),
+        quantity: isAmmunition(product)
+          ? ammunitionTotals[product.id] || 0
+          : product.details?.length || 0,
       }));
       const childProducts = childSummaryRes.data.flatMap((child) => {
         const childAmmunitionTotals = (child.ammunition || []).reduce(
@@ -218,9 +230,9 @@ export default function Products() {
           tenantId: child.tenantId,
           tenantName: child.tenantName || `Đơn vị ${child.tenantId}`,
           isChildAccount: true,
-          ...(isAmmunition(product)
-            ? { quantity: childAmmunitionTotals[product.id] || 0 }
-            : {}),
+          quantity: isAmmunition(product)
+            ? childAmmunitionTotals[product.id] || 0
+            : product.details?.length || 0,
         }));
       });
 
@@ -268,19 +280,39 @@ export default function Products() {
       }
     }
 
-    return sortCategories([...categoryNames.entries()].map(([key, category]) => ({
-      ...category,
-      key,
-    })));
+    return sortCategories(
+      [...categoryNames.entries()].map(([key, category]) => ({
+        ...category,
+        key,
+      })),
+    );
   }, [accountProducts, categories, selectedAccount]);
 
+  const totalQuantityByProduct = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const product of products) {
+      const key = productTotalKey(product);
+      totals.set(key, (totals.get(key) || 0) + (Number(product.quantity) || 0));
+    }
+    return totals;
+  }, [products]);
+
   useEffect(() => {
-    setSelectedCategory((current) =>
-      displayCategories.some((category: any) => category.key === current)
-        ? current
-        : (displayCategories[0]?.key ?? null),
-    );
-  }, [displayCategories]);
+    setSelectedCategory((current) => {
+      if (displayCategories.some((category: any) => category.key === current)) {
+        return current;
+      }
+      if (
+        requestedCategory &&
+        displayCategories.some(
+          (category: any) => category.key === requestedCategory,
+        )
+      ) {
+        return requestedCategory;
+      }
+      return displayCategories[0]?.key ?? null;
+    });
+  }, [displayCategories, requestedCategory]);
 
   // =========================
   // FILTER PRODUCTS
@@ -310,27 +342,29 @@ export default function Products() {
           ...product,
           quantity: Number(product.quantity) || 0,
           variants: [product],
+          totalQuantity: 0,
         });
       }
     }
 
     return Array.from(groups.values()).map((group) => ({
       ...group,
+      quantity:
+        selectedAccount === CURRENT_ACCOUNT_VALUE
+          ? totalQuantityByProduct.get(productTotalKey(group)) || 0
+          : Number(group.quantity) || 0,
       classification:
         group.variants.length > 1
           ? `${group.variants.length} biến thể`
           : group.variants[0]?.classification,
     }));
-  }, [accountProducts]);
+  }, [accountProducts, selectedAccount, totalQuantityByProduct]);
   const filteredProducts = groupedProducts.filter(
     (product) => categoryKey(product.category?.name) === selectedCategory,
   );
   const selectedGroupIds = new Set([...selectedProducts.ids].map(Number));
   const selectedProductIds = groupedProducts
-    .filter(
-      (group) =>
-        !group.isChildAccount && selectedGroupIds.has(group.id),
-    )
+    .filter((group) => !group.isChildAccount && selectedGroupIds.has(group.id))
     .flatMap((group) => group.variants.map((variant) => variant.id));
 
   async function openProductTransferDialog() {
@@ -354,7 +388,11 @@ export default function Products() {
   }
 
   async function transferSelectedProducts() {
-    if (selectedProductIds.length === 0 || !transferRecipientId || isTransferring) {
+    if (
+      selectedProductIds.length === 0 ||
+      !transferRecipientId ||
+      isTransferring
+    ) {
       toast.error("Vui lòng chọn tài khoản nhận");
       return;
     }
@@ -363,7 +401,11 @@ export default function Products() {
     try {
       const response = await api.post("/products/transfer", {
         productIds: selectedProductIds,
-        toUserId: Number(transferRecipientId),
+        toUserId:
+          transferRecipientId === "all"
+            ? undefined
+            : Number(transferRecipientId),
+        transferToAll: transferRecipientId === "all",
       });
       toast.success(`Đã chuyển ${response.data.created.length} Khí tài`);
       setTransferDialogOpen(false);
@@ -429,10 +471,13 @@ export default function Products() {
       categoryId: row.categoryId,
       variants: row.variants.map((variant: ProductRecord) => ({
         id: variant.id,
+        weaponType: variant.weaponType || "",
         classification: variant.classification || "",
         origin: variant.origin || "",
         originMode:
-          variant.origin && !isKnownOrigin(variant.origin) ? "custom" : "preset",
+          variant.origin && !isKnownOrigin(variant.origin)
+            ? "custom"
+            : "preset",
         note: variant.note || "",
       })),
     });
@@ -455,7 +500,9 @@ export default function Products() {
 
     setForm((current) => ({
       ...current,
-      variants: current.variants.filter((_, variantIndex) => variantIndex !== index),
+      variants: current.variants.filter(
+        (_, variantIndex) => variantIndex !== index,
+      ),
     }));
   }
 
@@ -609,8 +656,17 @@ export default function Products() {
     {
       field: "name",
       headerName: "Tên vũ khí - khí tài",
-      flex: 1.8,
-      minWidth: 400,
+      flex: 1,
+      minWidth: 300,
+    },
+
+    {
+      field: "quantity",
+      headerName: "Số lượng",
+      type: "number",
+      flex: 1,
+      width: 200,
+      valueFormatter: (value) => Number(value || 0).toLocaleString("vi-VN"),
     },
 
     // {
@@ -622,12 +678,12 @@ export default function Products() {
     {
       field: "action",
       headerName: "Thao tác",
-      flex: 1,
-      minWidth: 280,
+      flex: 1.5,
+      minWidth: 460,
       sortable: false,
 
       renderCell: (params) => (
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" spacing={0.75} sx={{ flexWrap: "wrap" }}>
           <Button
             size="small"
             variant="contained"
@@ -771,9 +827,6 @@ export default function Products() {
               );
             })}
           </Tabs>
-            <p className="px-2 mb-1 text-lg font-semibold text-slate-700">
-                Chọn tài khoản hiển thị
-              </p>
           {childAccounts.length > 0 && (
             <select
               aria-label="Chọn tài khoản hiển thị"
@@ -782,16 +835,15 @@ export default function Products() {
               onChange={(event) => {
                 setSelectedAccount(event.target.value);
                 setSelectedProducts({
-                  type: "include",
+                  type: "include",  
                   ids: new Set(),
                 });
               }}
             >
-            
               <option value={CURRENT_ACCOUNT_VALUE}>
                 {getCurrentUsername()}
               </option>
-              
+
               {childAccounts.map((account) => (
                 <option key={account.tenantId} value={String(account.tenantId)}>
                   {account.usernames.join(", ") ||
@@ -799,7 +851,6 @@ export default function Products() {
                     `Đơn vị ${account.tenantId}`}
                 </option>
               ))}
-              
             </select>
           )}
         </Box>
@@ -847,7 +898,8 @@ export default function Products() {
         <DialogTitle>Chuyển Danh mục sang đơn vị khác</DialogTitle>
         <DialogContent>
           <Typography sx={{ mb: 2 }}>
-            Đã chọn {selectedProductIds.length} Danh mục để chuyển. Vui lòng chọn tài khoản nhận.    
+            Đã chọn {selectedProductIds.length} Danh mục để chuyển. Vui lòng
+            chọn tài khoản nhận.
           </Typography>
           <select
             className="w-full rounded border p-2"
@@ -856,9 +908,10 @@ export default function Products() {
             disabled={isTransferring}
           >
             <option value="">Chọn tài khoản nhận</option>
+            <option value="all">Tất cả tài khoản</option>
             {transferRecipients.map((recipient) => (
               <option key={recipient.userId} value={recipient.userId}>
-              {recipient.username} ({recipient.fullName})
+                {recipient.username} ({recipient.fullName})
               </option>
             ))}
           </select>
@@ -879,7 +932,7 @@ export default function Products() {
             variant="contained"
             color="warning"
             onClick={transferSelectedProducts}
-            disabled={isTransferring || !transferRecipientId || transferRecipients.length === 0}
+            disabled={isTransferring || !transferRecipientId}
           >
             {isTransferring ? "Đang chuyển..." : "Chuyển Khí tài"}
           </Button>
@@ -1016,19 +1069,20 @@ export default function Products() {
                       </Stack>
                       <input
                         className="border p-2 rounded"
-                        placeholder="Phân cấp"
-                        value={variant.classification}
+                        placeholder="Loại (mã, ký hiệu)"
+                        value={variant.weaponType}
                         onChange={(event) =>
                           setForm({
                             ...form,
                             variants: form.variants.map((item, itemIndex) =>
                               itemIndex === index
-                                ? { ...item, classification: event.target.value }
+                                ? { ...item, weaponType: event.target.value }
                                 : item,
                             ),
                           })
                         }
                       />
+
                       <select
                         className="border p-2 rounded"
                         aria-label={`Xuất xứ biến thể ${index + 1}`}
@@ -1069,6 +1123,25 @@ export default function Products() {
                         ))}
                         <option value={CUSTOM_ORIGIN}>Tự nhập xuất xứ</option>
                       </select>
+                      <input
+                        className="border p-2 rounded"
+                        placeholder="Phân cấp"
+                        value={variant.classification}
+                        onChange={(event) =>
+                          setForm({
+                            ...form,
+                            variants: form.variants.map((item, itemIndex) =>
+                              itemIndex === index
+                                ? {
+                                    ...item,
+                                    classification: event.target.value,
+                                  }
+                                : item,
+                            ),
+                          })
+                        }
+                      />
+
                       {variant.originMode === "custom" && (
                         <input
                           className="border p-2 rounded"
@@ -1195,8 +1268,8 @@ export default function Products() {
         <DialogTitle>Xóa loại vũ khí</DialogTitle>
 
         <DialogContent>
-          Bạn có chắc muốn xóa toàn bộ {deleteIds.length} biến thể của loại vũ khí
-          này?
+          Bạn có chắc muốn xóa toàn bộ {deleteIds.length} biến thể của loại vũ
+          khí này?
         </DialogContent>
 
         <DialogActions>

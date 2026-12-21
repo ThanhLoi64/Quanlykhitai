@@ -147,6 +147,80 @@ describe('InventoryService.moveWarehouse', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('preserves product variant fields when accepting a transfer to another tenant', async () => {
+    const sourceProduct = {
+      id: 3,
+      name: 'Súng AK',
+      unit: 'khẩu',
+      weaponType: 'AK-47',
+      classification: 'Phân cấp 1',
+      origin: 'Việt Nam',
+      note: 'Báng gỗ',
+      quantity: 1,
+      storageLocation: null,
+      category: { name: 'Súng bộ binh', description: null },
+    };
+    const transaction: any = {
+      transfer: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 9,
+          productId: sourceProduct.id,
+          productDetailId: 21,
+          toTenantId: 8,
+          toWarehouseId: 12,
+        }),
+        update: jest.fn().mockResolvedValue({ id: 9, status: 'ACCEPTED' }),
+      },
+      product: {
+        findUnique: jest.fn().mockResolvedValue(sourceProduct),
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 15 }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      category: {
+        findFirst: jest.fn().mockResolvedValue({ id: 6 }),
+        create: jest.fn(),
+      },
+      productDetail: { update: jest.fn().mockResolvedValue({}) },
+    };
+    const inventoryService = new InventoryService({
+      getCurrentTenantId: jest.fn().mockReturnValue(7),
+    } as any);
+
+    await expect(
+      inventoryService.respondToTransfer(
+        { id: 4, tenantId: 7 },
+        9,
+        true,
+        undefined,
+        transaction,
+        7,
+      ),
+    ).resolves.toMatchObject({ status: 'ACCEPTED' });
+
+    expect(transaction.product.findFirst).toHaveBeenCalledWith({
+      where: {
+        tenantId: 8,
+        name: sourceProduct.name,
+        categoryId: 6,
+        classification: sourceProduct.classification,
+        weaponType: sourceProduct.weaponType,
+        origin: sourceProduct.origin,
+        note: sourceProduct.note,
+      },
+    });
+    expect(transaction.product.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        name: sourceProduct.name,
+        weaponType: sourceProduct.weaponType,
+        classification: sourceProduct.classification,
+        origin: sourceProduct.origin,
+        note: sourceProduct.note,
+        tenantId: 8,
+      }),
+    });
+  });
+
   it('keeps weapon products whose name contains ammunition terminology', async () => {
     const products = [
       {

@@ -5,5 +5,8 @@ export class TransferProductsDto {
   productIds!: number[];
 
   @ApiProperty({ example: 20 })
-  toUserId!: number;
+  toUserId?: number;
+
+  @ApiProperty({ example: false, required: false })
+  transferToAll?: boolean;
 }

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
 import { Add, Delete, Edit } from "@mui/icons-material";
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack } from "@mui/material";
 import api from "../api/api";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   NO_PRODUCT_ORIGIN,
   productOriginKey,
@@ -37,6 +38,9 @@ function isAmmunitionProduct(product: any) {
 }
 
 export default function Ammunition() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const prefilledImportHandled = useRef(false);
   const [items, setItems] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [open, setOpen] = useState(false);
@@ -66,6 +70,45 @@ export default function Ammunition() {
     load();
   }, []);
 
+  useEffect(() => {
+    const state = location.state as
+      | { openImportForProductId?: number }
+      | null;
+    const targetProductId = Number(state?.openImportForProductId);
+    if (
+      prefilledImportHandled.current ||
+      !Number.isInteger(targetProductId) ||
+      targetProductId <= 0 ||
+      products.length === 0
+    ) {
+      return;
+    }
+
+    const targetProduct = products.find(
+      (item) => item.id === targetProductId && isAmmunitionProduct(item),
+    );
+    if (!targetProduct) {
+      prefilledImportHandled.current = true;
+      toast.error("Không tìm thấy biến thể đạn dược để nhập kho");
+      navigate(location.pathname, { replace: true, state: null });
+      return;
+    }
+
+    prefilledImportHandled.current = true;
+    queueMicrotask(() => {
+      setEditId(null);
+      setProductTypeSelection(productTypeKey(targetProduct));
+      setProductOriginSelection(productOriginKey(targetProduct.origin));
+      setForm({
+        ...emptyForm,
+        productId: targetProduct.id,
+        unit: targetProduct.unit || "viên",
+      });
+      setOpen(true);
+      navigate(location.pathname, { replace: true, state: null });
+    });
+  }, [location.pathname, location.state, navigate, products]);
+
   const ammunitionProducts = products.filter(isAmmunitionProduct);
   const productTypes = [
     ...new Map(
@@ -94,15 +137,6 @@ export default function Ammunition() {
     (product) =>
       productOriginKey(product.origin) === productOriginSelection,
   );
-  const variantClassCounts = new Map<string, number>();
-  for (const product of productVariants) {
-    const classification = product.classification?.trim() || "";
-    variantClassCounts.set(
-      classification,
-      (variantClassCounts.get(classification) || 0) + 1,
-    );
-  }
-
   function openCreate() {
     setEditId(null);
     setProductTypeSelection("");
@@ -181,7 +215,7 @@ export default function Ammunition() {
   const columns: GridColDef[] = [
     { field: "id", headerName: "ID", width: 75 },
     { field: "productName", headerName: "Loại đạn", flex: 1.2, minWidth: 150 },
-    { field: "classification", headerName: "Biến thể / phân cấp", flex: 0.9, minWidth: 140 },
+    { field: "classification", headerName: "Phân cấp", flex: 0.9, minWidth: 140 },
     { field: "origin", headerName: "Xuất xứ", flex: 0.8, minWidth: 120 },
     { field: "batch", headerName: "Lô", flex: 1, minWidth: 100 },
     { field: "manufacturer", headerName: "Xưởng sản xuất", flex: 1, minWidth: 150 },
@@ -283,7 +317,7 @@ export default function Ammunition() {
               </select>
             </label>
             <label className="text-sm font-medium">
-              Biến thể / phân cấp
+              Phân cấp
               <select
                 className="mt-1 w-full rounded border p-2"
                 value={form.productId}
@@ -301,15 +335,10 @@ export default function Ammunition() {
                 {productVariants.map((product) => {
                   const classification =
                     product.classification?.trim() || "Chưa phân cấp";
-                  const duplicateCount =
-                    variantClassCounts.get(
-                      product.classification?.trim() || "",
-                    ) || 0;
+                  const weaponType = product.weaponType?.trim() || "Chưa rõ loại";
                   return (
                     <option key={product.id} value={product.id}>
-                      {duplicateCount > 1
-                        ? `${classification} (Mã ${product.id})`
-                        : classification}
+                      {`${classification} (${weaponType})`}
                     </option>
                   );
                 })}

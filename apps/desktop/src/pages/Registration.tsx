@@ -797,7 +797,7 @@ export default function Registration() {
             </div>
 
             <div>
-              <label className="text-sm">Biến thể / phân cấp</label>
+              <label className="text-sm">Phân cấp</label>
               <Autocomplete
                 options={variantOptions}
                 value={
@@ -818,7 +818,7 @@ export default function Registration() {
                 renderInput={(params) => (
                   <TextField
                     {...params}
-                    placeholder="Chọn biến thể / phân cấp"
+                    placeholder="Chọn phân cấp"
                     size="small"
                   />
                 )}

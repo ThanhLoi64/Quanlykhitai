@@ -54,7 +54,7 @@ export default function DashboardStats({
             key={`${item.path}-${item.title}-${index}`}
             type="button"
             onClick={() =>
-              navigate(`/dashboard/category?category=${encodeURIComponent(item.title)}`)
+              navigate("/products", { state: { category: item.title } })
             }
             className="group overflow-hidden rounded-2xl border border-slate-200 bg-white text-left shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
           >

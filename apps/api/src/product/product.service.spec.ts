@@ -40,7 +40,7 @@ describe('ProductService variants', () => {
       unit: 'Khẩu',
       categoryId: 4,
       variants: [
-        { classification: 'Phân cấp 1', origin: 'Việt Nam' },
+        { weaponType: 'Súng trường', classification: 'Phân cấp 1', origin: 'Việt Nam' },
         { classification: 'Phân cấp 2', origin: 'Liên Xô' },
       ],
     });
@@ -53,6 +53,7 @@ describe('ProductService variants', () => {
         data: expect.objectContaining({
           name: 'Súng AK',
           classification: 'Phân cấp 1',
+          weaponType: 'Súng trường',
           origin: 'Việt Nam',
           quantity: 0,
           tenantId: 42,
@@ -114,8 +115,8 @@ describe('ProductService variants', () => {
       unit: 'Khẩu',
       categoryId: 4,
       variants: [
-        { id: 1, classification: 'Phân cấp 1', origin: 'Việt Nam' },
-        { classification: 'Phân cấp 2', origin: 'Liên Xô' },
+        { id: 1, weaponType: 'Súng trường', classification: 'Phân cấp 1', origin: 'Việt Nam' },
+        { weaponType: 'Súng trường', classification: 'Phân cấp 2', origin: 'Liên Xô' },
       ],
       deletedVariantIds: [2],
     });
@@ -126,6 +127,7 @@ describe('ProductService variants', () => {
         data: expect.objectContaining({
           name: 'Súng AKM',
           classification: 'Phân cấp 1',
+          weaponType: 'Súng trường',
         }),
       }),
     );
@@ -134,6 +136,7 @@ describe('ProductService variants', () => {
         data: expect.objectContaining({
           name: 'Súng AKM',
           classification: 'Phân cấp 2',
+          weaponType: 'Súng trường',
           quantity: 0,
           image: 'https://example.test/ak.jpg',
           imageFileId: 'image-1',

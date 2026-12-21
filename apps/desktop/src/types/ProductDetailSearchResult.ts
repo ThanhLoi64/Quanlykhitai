@@ -6,6 +6,7 @@ export type ProductDetailSearchResult = {
   warehouse?: { name?: string | null } | null;
   status?: string;
   batch?: string;
+  manufacturer?: string | null;
   quantity?: number;
   unit?: string;
   productionYear?: number;

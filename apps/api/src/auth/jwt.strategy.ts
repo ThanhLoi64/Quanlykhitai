@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../prisma/prisma.service';
+import { JWT_SECRET } from './jwt-secret';
 
 
 @Injectable()
@@ -19,7 +20,7 @@ ExtractJwt.fromAuthHeaderAsBearerToken(),
 ignoreExpiration:false,
 
 
-secretOrKey:'SECRET_KEY_CHANGE_ME',
+secretOrKey: JWT_SECRET,
 
 });
 

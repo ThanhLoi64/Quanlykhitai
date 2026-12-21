@@ -46,6 +46,7 @@ function parseVariantBatch(body: Record<string, string>): ProductVariantBatchInp
       const item = variant as Record<string, unknown>;
       return (
         (item.id !== undefined && typeof item.id !== 'number') ||
+        (item.weaponType !== undefined && typeof item.weaponType !== 'string') ||
         (item.classification !== undefined && typeof item.classification !== 'string') ||
         (item.origin !== undefined && typeof item.origin !== 'string') ||
         (item.note !== undefined && typeof item.note !== 'string')
@@ -117,6 +118,7 @@ async transfer(
   const result = await this.productService.transferProducts(dto);
   await this.logService.create(req.user, 'Chuyển Khí tài sang đơn vị khác', {
     toUserId: dto.toUserId,
+    transferToAll: dto.transferToAll === true,
     productIds: dto.productIds,
     products: result.created.map((product) => product.name),
   });
